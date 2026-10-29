@@ -1,0 +1,47 @@
+﻿src/modules/b2b/b2b.controller.ts(33,69): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/b2b/b2b.controller.ts(43,65): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/b2b/b2b.controller.ts(53,63): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/b2b/b2b.controller.ts(65,69): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/b2b/b2b.controller.ts(69,70): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/b2b/b2b.controller.ts(103,7): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/b2b/b2b.controller.ts(153,66): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/b2b/b2b.controller.ts(160,66): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/b2b/b2b.controller.ts(167,61): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/b2b/b2b.service.ts(65,54): error TS2322: Type '"2025-02-24.acacia"' is not assignable to type '"2026-09-30.endive"'.
+src/modules/billing/billing.controller.ts(100,7): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/cashier/cashier.controller.ts(27,61): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/cashier/cashier.controller.ts(58,7): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/cashier/cashier.controller.ts(85,70): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/cashier/cashier.controller.ts(95,89): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/catalog/catalog.controller.ts(40,80): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/catalog/catalog.controller.ts(57,7): error TS2322: Type 'string | string[]' is not assignable to type 'string'.
+src/modules/catalog/catalog.controller.ts(76,84): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/catalog/catalog.controller.ts(117,7): error TS2322: Type 'string | string[]' is not assignable to type 'string'.
+src/modules/catalog/catalog.controller.ts(140,71): error TS2322: Type 'string | string[]' is not assignable to type 'string'.
+src/modules/catalog/catalog.controller.ts(140,79): error TS2322: Type 'string | string[]' is not assignable to type 'string'.
+src/modules/catalog/catalog.controller.ts(156,81): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/catalog/catalog.controller.ts(172,69): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/catalog/catalog.validation.ts(98,15): error TS2554: Expected 2-3 arguments, but got 1.
+src/modules/hl7-astm/analyzerSocketServer.ts(90,32): error TS2345: Argument of type 'string | NonSharedBuffer' is not assignable to parameter of type 'Buffer<ArrayBufferLike>'.
+src/modules/inventory/inventory.controller.ts(34,63): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/inventory/inventory.controller.ts(117,81): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/orders/orders.controller.ts(58,65): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/patients/patients.controller.ts(33,80): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/patients/patients.controller.ts(53,68): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/patients/patients.controller.ts(97,67): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/payment/application/payment.service.ts(24,54): error TS2322: Type '"2025-02-24.acacia"' is not assignable to type '"2026-09-30.endive"'.
+src/modules/payment/interfaces/http/invoice.controller.ts(37,64): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/payment/interfaces/http/invoice.controller.ts(53,71): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/payment/interfaces/http/refund.controller.ts(48,74): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/pdf-engine/nablPdf.engine.ts(8,20): error TS2307: Cannot find module 'bwip-js' or its corresponding type declarations.
+src/modules/pdf-engine/nablReports.controller.ts(28,75): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/pdf-engine/nablReports.controller.ts(37,88): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/pdf-engine/nablReports.controller.ts(56,73): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/pdf-engine/nablReports.controller.ts(68,66): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/pdf-engine/nablReports.controller.ts(92,7): error TS2322: Type 'string | string[]' is not assignable to type 'string'.
+src/modules/pdf-engine/nablReports.controller.ts(112,7): error TS2322: Type 'string | string[]' is not assignable to type 'string'.
+src/modules/pdf-engine/nablReports.controller.ts(130,52): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/pdf-engine/nablReports.controller.ts(140,43): error TS2339: Property 'trim' does not exist on type 'string | string[]'.
+src/modules/report/report.controller.ts(92,62): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/report/report.controller.ts(108,58): error TS2345: Argument of type 'string | string[]' is not assignable to parameter of type 'string'.
+src/modules/whatsapp/whatsappCloud.service.ts(85,17): error TS2322: Type 'Buffer<ArrayBufferLike>' is not assignable to type 'BlobPart'.

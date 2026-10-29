@@ -1,0 +1,145 @@
+﻿npm.cmd : npm warn Unknown env config "devdir". This will error in a future major version of npm. See `npm help npmrc` 
+for supported config options.
+At C:\Users\anurag.yadav\AppData\Local\Temp\ps-script-f48d0363-1a4a-474d-ad1d-bd7d3c09952f.ps1:113 char:324
++ ... NTEND BUILD----"; npm.cmd run build --workspace frontend 2>&1 | Out-F ...
++                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (npm warn Unknow...config options.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+npm notice run diagnostic-lab-frontend@1.0.0 build
+npm notice run tsc -b && vite build
+src/App.tsx(4,17): error TS2503: Cannot find namespace 'JSX'.
+src/components/ButtonSpinner.tsx(19,12): error TS2503: Cannot find namespace 'JSX'.
+src/components/CommandPalette.tsx(17,44): error TS2503: Cannot find namespace 'JSX'.
+src/components/CommandPalette.tsx(38,64): error TS2503: Cannot find namespace 'JSX'.
+src/components/DiscountInput.tsx(25,12): error TS2503: Cannot find namespace 'JSX'.
+src/components/FeatureGate.tsx(10,77): error TS2503: Cannot find namespace 'JSX'.
+src/components/Header.tsx(15,68): error TS2503: Cannot find namespace 'JSX'.
+src/components/Modal.tsx(34,12): error TS2503: Cannot find namespace 'JSX'.
+src/components/NumberField.tsx(23,12): error TS2503: Cannot find namespace 'JSX'.
+src/components/OrderPipelineTracker.tsx(16,79): error TS2503: Cannot find namespace 'JSX'.
+src/components/OrderPipelineTracker.tsx(74,5): error TS2503: Cannot find namespace 'JSX'.
+src/components/PageTransition.tsx(12,54): error TS2503: Cannot find namespace 'JSX'.
+src/components/PageTransition.tsx(38,5): error TS2503: Cannot find namespace 'JSX'.
+src/components/PatientAgeFields.tsx(27,12): error TS2503: Cannot find namespace 'JSX'.
+src/components/Sidebar.tsx(42,5): error TS2503: Cannot find namespace 'JSX'.
+src/components/Sidebar.tsx(63,64): error TS2503: Cannot find namespace 'JSX'.
+src/components/StatusBadge.tsx(20,80): error TS2503: Cannot find namespace 'JSX'.
+src/components/ThemeToggle.tsx(5,69): error TS2503: Cannot find namespace 'JSX'.
+src/components/ThemeToggle.tsx(34,36): error TS2503: Cannot find namespace 'JSX'.
+src/components/ThemeToggle.tsx(36,44): error TS2503: Cannot find namespace 'JSX'.
+src/components/sidebar/TenantBranchSwitcher.tsx(17,41): error TS2503: Cannot find namespace 'JSX'.
+src/components/ui/Skeleton.tsx(7,57): error TS2503: Cannot find namespace 'JSX'.
+src/components/ui/Skeleton.tsx(11,97): error TS2503: Cannot find namespace 'JSX'.
+src/components/ui/Skeleton.tsx(19,61): error TS2503: Cannot find namespace 'JSX'.
+src/components/ui/Skeleton.tsx(27,65): error TS2503: Cannot find namespace 'JSX'.
+src/components/ui/Skeleton.tsx(36,70): error TS2503: Cannot find namespace 'JSX'.
+src/features/analytics/ReferralDoctorAnalytics.tsx(8,44): error TS2503: Cannot find namespace 'JSX'.
+src/features/b2b/B2BFranchiseePortal.tsx(10,40): error TS2503: Cannot find namespace 'JSX'.
+src/features/b2b/WalletTopupModal.tsx(13,85): error TS2503: Cannot find namespace 'JSX'.
+src/features/billing/CashierBillingDesk.tsx(64,39): error TS2503: Cannot find namespace 'JSX'.
+src/features/dashboards/B2BFranchiseeDashboard.tsx(10,43): error TS2503: Cannot find namespace 'JSX'.
+src/features/dashboards/ExecutiveDashboard.tsx(22,39): error TS2503: Cannot find namespace 'JSX'.
+src/features/dashboards/LabManagerOperationsDashboard.tsx(15,50): error TS2503: Cannot find namespace 'JSX'.
+src/features/dashboards/PathologistReviewDashboard.tsx(7,47): error TS2503: Cannot find namespace 'JSX'.
+src/features/dashboards/RoleBasedDashboard.tsx(19,39): error TS2503: Cannot find namespace 'JSX'.
+src/features/inventory/LeveyJenningsChart.tsx(49,79): error TS2503: Cannot find namespace 'JSX'.
+src/features/inventory/QcInventoryPortal.tsx(10,38): error TS2503: Cannot find namespace 'JSX'.
+src/features/inventory/ReagentInventoryTracker.tsx(26,44): error TS2503: Cannot find namespace 'JSX'.
+src/features/kiosk/BYODKioskPortal.tsx(10,36): error TS2503: Cannot find namespace 'JSX'.
+src/features/logistics/LiveTrackingMap.tsx(50,5): error TS2503: Cannot find namespace 'JSX'.
+src/features/logistics/PhlebotomistLiveTracker.tsx(12,44): error TS2503: Cannot find namespace 'JSX'.
+src/features/orders/OrderBookingForm.tsx(47,37): error TS2503: Cannot find namespace 'JSX'.
+src/features/orders/PrescriptionOcrCapture.tsx(27,61): error TS2503: Cannot find namespace 'JSX'.
+src/features/orders/ReferralDoctorSelect.tsx(27,32): error TS2503: Cannot find namespace 'JSX'.
+src/features/pathologist/AiCoPathologistWidget.tsx(14,89): error TS2503: Cannot find namespace 'JSX'.
+src/features/pathologist/PathologistPortal.tsx(17,38): error TS2503: Cannot find namespace 'JSX'.
+src/features/pathologist/PathologistReviewQueue.tsx(16,43): error TS2503: Cannot find namespace 'JSX'.
+src/features/pathologist/PublicReportVerifyPage.tsx(15,43): error TS2503: Cannot find namespace 'JSX'.
+src/features/patient-portal/LongitudinalTrajectory.tsx(27,76): error TS2503: Cannot find namespace 'JSX'.
+src/features/patient-portal/LongitudinalTrajectory.tsx(140,17): error TS2322: Type '{ y1: number; y2: number; fill: string; fillOpacity: number; strokeOpacity: number; label: { value: string; position: string; fill: string; fontSize: number; }; }' is not assignable to type 'IntrinsicAttributes & Omit<SVGPropsAndEvents<Props>, "height" | "width" | "x" | "y"> & ReferenceAreaProps<any, number>'.
+  Property 'fill' does not exist on type 'IntrinsicAttributes & Omit<SVGPropsAndEvents<Props>, "height" | "width" | "x" | "y"> & ReferenceAreaProps<any, number>'.
+src/features/patient-portal/SmartReportView.tsx(31,36): error TS2503: Cannot find namespace 'JSX'.
+src/features/results/ResultEntryGrid.tsx(3,3): error TS2724: '"@tanstack/react-table"' has no exported member named 'getCoreRowModel'. Did you mean 'createCoreRowModel'?
+src/features/results/ResultEntryGrid.tsx(4,3): error TS2724: '"@tanstack/react-table"' has no exported member named 'useReactTable'. Did you mean 'ReactTable'?
+src/features/results/ResultEntryGrid.tsx(30,36): error TS2503: Cannot find namespace 'JSX'.
+src/features/results/ResultEntryGrid.tsx(158,27): error TS2707: Generic type 'ColumnDef' requires between 2 and 3 type arguments.
+src/features/results/ResultEntryGrid.tsx(163,18): error TS7031: Binding element 'row' implicitly has an 'any' type.
+src/features/results/ResultEntryGrid.tsx(177,18): error TS7031: Binding element 'row' implicitly has an 'any' type.
+src/features/results/ResultEntryGrid.tsx(186,18): error TS7031: Binding element 'row' implicitly has an 'any' type.
+src/features/results/ResultEntryGrid.tsx(225,18): error TS7031: Binding element 'row' implicitly has an 'any' type.
+src/features/results/ResultEntryGrid.tsx(379,47): error TS7006: Parameter 'hg' implicitly has an 'any' type.
+src/features/results/ResultEntryGrid.tsx(381,38): error TS7006: Parameter 'h' implicitly has an 'any' type.
+src/features/results/ResultEntryGrid.tsx(388,48): error TS7006: Parameter 'row' implicitly has an 'any' type.
+src/features/results/ResultEntryGrid.tsx(390,49): error TS7006: Parameter 'cell' implicitly has an 'any' type.
+src/features/results/VoiceResultDictation.tsx(89,98): error TS2503: Cannot find namespace 'JSX'.
+src/features/saas-admin/OnboardingWizard.tsx(16,37): error TS2503: Cannot find namespace 'JSX'.
+src/features/saas-admin/SaasAdminDashboard.tsx(14,5): error TS2503: Cannot find namespace 'JSX'.
+src/features/saas-admin/SaasAdminDashboard.tsx(24,39): error TS2503: Cannot find namespace 'JSX'.
+src/features/saas-admin/TenantManagementTable.tsx(19,42): error TS2503: Cannot find namespace 'JSX'.
+src/features/samples/BarcodeStickerModal.tsx(273,95): error TS2503: Cannot find namespace 'JSX'.
+src/features/samples/BarcodeStickerModal.tsx(409,21): error TS2607: JSX element class does not support attributes because it does not have a 'props' property.
+src/features/samples/BarcodeStickerModal.tsx(409,22): error TS2786: 'Barcode' cannot be used as a JSX component.
+  Its type 'typeof Barcode' is not a valid JSX element type.
+    Type 'typeof Barcode' is not assignable to type 'new (props: any, context: any) => Component<any, any, any>'.
+      Type 'Barcode' is missing the following properties from type 'Component<any, any, any>': context, setState, forceUpdate, render, and 2 more.
+src/features/samples/LabReceivingDesk.tsx(24,37): error TS2503: Cannot find namespace 'JSX'.
+src/features/samples/PhlebotomistMobileView.tsx(28,43): error TS2503: Cannot find namespace 'JSX'.
+src/features/settings/RolePermissionMatrix.tsx(18,41): error TS2503: Cannot find namespace 'JSX'.
+src/features/test-studio/TestParameterStudio.tsx(37,40): error TS2503: Cannot find namespace 'JSX'.
+src/layouts/MainLayout.tsx(12,43): error TS2503: Cannot find namespace 'JSX'.
+src/lib/printer/websocketAgent.ts(90,21): error TS2345: Argument of type 'Uint8Array<ArrayBufferLike>' is not assignable to parameter of type 'string | Blob | BufferSource'.
+  Type 'Uint8Array<ArrayBufferLike>' is not assignable to type 'ArrayBufferView<ArrayBuffer>'.
+    Types of property 'buffer' are incompatible.
+      Type 'ArrayBufferLike' is not assignable to type 'ArrayBuffer'.
+        Type 'SharedArrayBuffer' is not assignable to type 'ArrayBuffer'.
+          Types of property '[Symbol.toStringTag]' are incompatible.
+            Type '"SharedArrayBuffer"' is not assignable to type '"ArrayBuffer"'.
+src/lib/theme.tsx(23,77): error TS2503: Cannot find namespace 'JSX'.
+src/modules/auth/auth.context.tsx(43,52): error TS2503: Cannot find namespace 'JSX'.
+src/modules/tenant/ReportLayoutEditor.tsx(41,23): error TS2503: Cannot find namespace 'JSX'.
+src/modules/tenant/ReportLayoutEditor.tsx(95,65): error TS2503: Cannot find namespace 'JSX'.
+src/modules/tenant/tenant.context.tsx(35,54): error TS2503: Cannot find namespace 'JSX'.
+src/pages/AccessDeniedPage.tsx(6,37): error TS2503: Cannot find namespace 'JSX'.
+src/pages/AccountPage.tsx(21,32): error TS2503: Cannot find namespace 'JSX'.
+src/pages/AuditLogsPage.tsx(18,34): error TS2503: Cannot find namespace 'JSX'.
+src/pages/B2BPage.tsx(3,28): error TS2503: Cannot find namespace 'JSX'.
+src/pages/BYODKioskPage.tsx(3,34): error TS2503: Cannot find namespace 'JSX'.
+src/pages/BillingPage.tsx(3,32): error TS2503: Cannot find namespace 'JSX'.
+src/pages/CatalogPage.tsx(14,32): error TS2503: Cannot find namespace 'JSX'.
+src/pages/DashboardPage.tsx(3,34): error TS2503: Cannot find namespace 'JSX'.
+src/pages/HomeLandingPage.tsx(7,36): error TS2503: Cannot find namespace 'JSX'.
+src/pages/InventoryQcPage.tsx(3,36): error TS2503: Cannot find namespace 'JSX'.
+src/pages/LabReceivingPage.tsx(3,37): error TS2503: Cannot find namespace 'JSX'.
+src/pages/LabResultsPage.tsx(3,35): error TS2503: Cannot find namespace 'JSX'.
+src/pages/LoginPage.tsx(21,30): error TS2503: Cannot find namespace 'JSX'.
+src/pages/LoginPage.tsx(209,22): error TS7006: Parameter 'e' implicitly has an 'any' type.
+src/pages/MachineInterfacingPage.tsx(12,43): error TS2503: Cannot find namespace 'JSX'.
+src/pages/OperationsPage.tsx(5,35): error TS2503: Cannot find namespace 'JSX'.
+src/pages/OrderBookingPage.tsx(3,37): error TS2503: Cannot find namespace 'JSX'.
+src/pages/PathologistPage.tsx(3,36): error TS2503: Cannot find namespace 'JSX'.
+src/pages/PatientTrackPhlebPage.tsx(10,42): error TS2503: Cannot find namespace 'JSX'.
+src/pages/PatientsPage.tsx(14,33): error TS2503: Cannot find namespace 'JSX'.
+src/pages/PaymentPage.tsx(17,32): error TS2503: Cannot find namespace 'JSX'.
+src/pages/PhlebotomyPage.tsx(5,35): error TS2503: Cannot find namespace 'JSX'.
+src/pages/PublicVerifyPage.tsx(3,37): error TS2503: Cannot find namespace 'JSX'.
+src/pages/ReferralAnalyticsPage.tsx(3,42): error TS2503: Cannot find namespace 'JSX'.
+src/pages/ReportPage.tsx(14,31): error TS2503: Cannot find namespace 'JSX'.
+src/pages/ReportViewPage.tsx(13,35): error TS2503: Cannot find namespace 'JSX'.
+src/pages/RolePermissionsPage.tsx(3,40): error TS2503: Cannot find namespace 'JSX'.
+src/pages/SaasAdminPage.tsx(4,34): error TS2503: Cannot find namespace 'JSX'.
+src/pages/SignupPage.tsx(4,31): error TS2503: Cannot find namespace 'JSX'.
+src/pages/SmartReportPage.tsx(3,36): error TS2503: Cannot find namespace 'JSX'.
+src/pages/TenantSettingsPage.tsx(14,39): error TS2503: Cannot find namespace 'JSX'.
+src/pages/TestStudioPage.tsx(3,35): error TS2503: Cannot find namespace 'JSX'.
+src/routes/AppRoutes.tsx(32,67): error TS2503: Cannot find namespace 'JSX'.
+src/routes/ProtectedRoute.tsx(7,35): error TS2503: Cannot find namespace 'JSX'.
+src/routes/ProtectedRoute.tsx(21,80): error TS2503: Cannot find namespace 'JSX'.
+src/routes/ProtectedRoute.tsx(37,36): error TS2503: Cannot find namespace 'JSX'.
+npm error Lifecycle script `build` failed with error:
+npm error code 1
+npm error path C:\Users\anurag.yadav\Desktop\proj\lis\frontend
+npm error workspace diagnostic-lab-frontend@1.0.0
+npm error location C:\Users\anurag.yadav\Desktop\proj\lis\frontend
+npm error command failed
+npm error command C:\Windows\system32\cmd.exe /d /s /c tsc -b && vite build
