@@ -44,6 +44,7 @@ import { logisticsRouter, logisticsPublicRouter } from "./modules/logistics/logi
 import { ocrRouter } from "./modules/ocr/ocr.routes";
 import { kioskPublicRouter, kioskRouter } from "./modules/kiosk/kiosk.routes";
 import { referralDoctorsRouter } from "./modules/referral-doctors/referralDoctors.routes";
+import { platformAuthRouter } from "./modules/saas-admin/platformAuth.routes";
 
 const app = express();
 
@@ -115,6 +116,9 @@ app.get("/", (_req: Request, res: Response) => {
 
 app.use("/health", healthRouter);
 app.use("/auth", authRouter);
+// Platform-only auth (SUPER_ADMIN portal — no tenant context required)
+app.use("/platform-auth", platformAuthRouter);
+app.use("/api/platform-auth", platformAuthRouter);
 app.use("/tenants", tenantRouter);
 app.use("/saas-admin", saasAdminRouter);
 app.use("/api/saas-admin", saasAdminRouter);

@@ -1,5 +1,27 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { catalogApi, Department, Gender, Parameter, RangeRule, Test, TestParameter } from "../modules/catalog/catalog.service";
+import {
+  catalogApi,
+  Department,
+  Gender,
+  Parameter,
+  RangeRule,
+  Test,
+  TestParameter,
+} from "../modules/catalog/catalog.service";
+import {
+  Building2,
+  ChevronRight,
+  FlaskConical,
+  Link2,
+  Plus,
+  Ruler,
+  Save,
+  TestTubes,
+  Trash2,
+  X,
+} from "lucide-react";
+
+/* ───────────────────────── types / helpers ──────────────────────── */
 
 type DraftRule = Omit<RangeRule, "id">;
 
@@ -8,13 +30,111 @@ const emptyRule = (): DraftRule => ({
   ageMin: 18,
   ageMax: 120,
   normalMin: null,
-  normalMax: null
+  normalMax: null,
 });
 
+/* ───────────────────────── tiny sub-components ──────────────────── */
+
+/** A rounded step number badge */
+const StepBadge = ({
+  n,
+  active = false,
+}: {
+  n: number;
+  active?: boolean;
+}): JSX.Element => (
+  <span
+    className={`
+      inline-flex items-center justify-center h-7 w-7 rounded-full text-xs font-bold shrink-0 transition-colors
+      ${
+        active
+          ? "bg-primary text-primary-foreground shadow-md shadow-primary/25"
+          : "bg-muted text-muted-foreground"
+      }
+    `}
+  >
+    {n}
+  </span>
+);
+
+/** Step divider arrow */
+const StepArrow = (): JSX.Element => (
+  <ChevronRight className="h-4 w-4 text-muted-foreground/40 shrink-0 hidden sm:block" />
+);
+
+/** Form section card wrapper */
+const SectionCard = ({
+  children,
+  className = "",
+}: {
+  children: React.ReactNode;
+  className?: string;
+}): JSX.Element => (
+  <div
+    className={`rounded-xl border border-border bg-card text-card-foreground p-5 shadow-sm ${className}`}
+  >
+    {children}
+  </div>
+);
+
+/** Inline toast-like message */
+const Toast = ({
+  msg,
+  onDismiss,
+}: {
+  msg: string;
+  onDismiss: () => void;
+}): JSX.Element | null => {
+  if (!msg) return null;
+  const isError = msg.toLowerCase().includes("fail");
+  return (
+    <div
+      className={`flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-medium animate-fade-up ${
+        isError
+          ? "border-medical-rose/30 bg-medical-rose/10 text-medical-rose"
+          : "border-medical-emerald/30 bg-medical-emerald/10 text-medical-emerald"
+      }`}
+    >
+      <span className="flex-1">{msg}</span>
+      <button
+        type="button"
+        onClick={onDismiss}
+        className="p-0.5 rounded hover:bg-black/5 dark:hover:bg-white/10"
+      >
+        <X className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
+};
+
+/* ───────────────────── shared input / select styling ────────────── */
+
+const inputCls =
+  "w-full rounded-lg border border-border bg-canvas-subtle/60 px-3 py-2.5 text-sm text-foreground shadow-sm transition-colors focus:outline-none focus:ring-2 focus:ring-primary/35 focus:border-primary/50 disabled:opacity-50 disabled:cursor-not-allowed";
+
+const selectCls = inputCls;
+
+const btnPrimary =
+  "inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary text-primary-foreground px-4 py-2.5 text-sm font-medium shadow-sm hover:brightness-110 active:scale-[0.98] transition-all disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none";
+
+const btnSecondary =
+  "inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-card text-foreground px-4 py-2.5 text-sm font-medium shadow-sm hover:bg-muted transition-all disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none";
+
+const btnDanger =
+  "inline-flex items-center justify-center gap-1.5 rounded-lg border border-medical-rose/30 text-medical-rose bg-medical-rose/5 px-3 py-2 text-sm font-medium hover:bg-medical-rose/15 transition-all disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none";
+
+const btnGhost =
+  "inline-flex items-center justify-center gap-1 rounded-md text-sm font-medium text-primary hover:bg-primary/10 px-2 py-1.5 transition-colors";
+
+/* ═══════════════════════════ MAIN COMPONENT ═══════════════════════ */
+
 export const CatalogPage = (): JSX.Element => {
+  /* ── state ── */
   const [departments, setDepartments] = useState<Department[]>([]);
   const [tests, setTests] = useState<Test[]>([]);
-  const [assignedParameters, setAssignedParameters] = useState<TestParameter[]>([]);
+  const [assignedParameters, setAssignedParameters] = useState<
+    TestParameter[]
+  >([]);
   const [allParameters, setAllParameters] = useState<Parameter[]>([]);
 
   const [departmentId, setDepartmentId] = useState<string>("");
@@ -32,6 +152,7 @@ export const CatalogPage = (): JSX.Element => {
   const [newParameterName, setNewParameterName] = useState<string>("");
   const [newParameterUnit, setNewParameterUnit] = useState<string>("");
 
+  /* ── data loaders ── */
   useEffect(() => {
     const load = async (): Promise<void> => {
       try {
@@ -113,7 +234,7 @@ export const CatalogPage = (): JSX.Element => {
                 ageMin: r.ageMin,
                 ageMax: r.ageMax,
                 normalMin: r.normalMin,
-                normalMax: r.normalMax
+                normalMax: r.normalMax,
               }))
             : [emptyRule()]
         );
@@ -125,10 +246,14 @@ export const CatalogPage = (): JSX.Element => {
   }, [parameterId]);
 
   const selectedParameter = useMemo(
-    () => allParameters.find((p) => p.id === parameterId) ?? assignedParameters.find((p) => p.id === parameterId) ?? null,
+    () =>
+      allParameters.find((p) => p.id === parameterId) ??
+      assignedParameters.find((p) => p.id === parameterId) ??
+      null,
     [allParameters, assignedParameters, parameterId]
   );
 
+  /* ── handlers ── */
   const createDepartment = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
     setBusy(true);
@@ -137,7 +262,9 @@ export const CatalogPage = (): JSX.Element => {
       const dep = await catalogApi.createDepartment(newDepartmentName);
       setDepartments((prev) => {
         const exists = prev.some((d) => d.id === dep.id);
-        return exists ? prev : [...prev, dep].sort((a, b) => a.name.localeCompare(b.name));
+        return exists
+          ? prev
+          : [...prev, dep].sort((a, b) => a.name.localeCompare(b.name));
       });
       setDepartmentId(dep.id);
       setNewDepartmentName("");
@@ -155,10 +282,15 @@ export const CatalogPage = (): JSX.Element => {
     setBusy(true);
     setMsg("");
     try {
-      const t = await catalogApi.createTest(departmentId, { name: newTestName, code: newTestCode || null });
+      const t = await catalogApi.createTest(departmentId, {
+        name: newTestName,
+        code: newTestCode || null,
+      });
       setTests((prev) => {
         const exists = prev.some((x) => x.id === t.id);
-        return exists ? prev : [...prev, t].sort((a, b) => a.name.localeCompare(b.name));
+        return exists
+          ? prev
+          : [...prev, t].sort((a, b) => a.name.localeCompare(b.name));
       });
       setTestId(t.id);
       setNewTestName("");
@@ -176,8 +308,14 @@ export const CatalogPage = (): JSX.Element => {
     setBusy(true);
     setMsg("");
     try {
-      const p = await catalogApi.createParameter({ name: newParameterName, unit: newParameterUnit || null, valueType: "NUMERIC" });
-      setAllParameters((prev) => [...prev, p].sort((a, b) => a.name.localeCompare(b.name)));
+      const p = await catalogApi.createParameter({
+        name: newParameterName,
+        unit: newParameterUnit || null,
+        valueType: "NUMERIC",
+      });
+      setAllParameters((prev) =>
+        [...prev, p].sort((a, b) => a.name.localeCompare(b.name))
+      );
       setParameterId(p.id);
       if (!assignParameterId) setAssignParameterId(p.id);
       setNewParameterName("");
@@ -195,7 +333,9 @@ export const CatalogPage = (): JSX.Element => {
     setBusy(true);
     setMsg("");
     try {
-      await catalogApi.assignParameter(testId, { parameterId: assignParameterId });
+      await catalogApi.assignParameter(testId, {
+        parameterId: assignParameterId,
+      });
       const updated = await catalogApi.listParameters(testId);
       setAssignedParameters(updated);
       if (!parameterId) setParameterId(updated.at(0)?.id ?? "");
@@ -238,234 +378,666 @@ export const CatalogPage = (): JSX.Element => {
     }
   };
 
+  /* ═══════════════════════════ RENDER ══════════════════════════════ */
   return (
-    <section className="page-shell">
+    <section className="page-shell space-y-6">
+      {/* ── Page header ── */}
       <div className="page-head">
-        <h1 className="page-title">Test catalog setup</h1>
-        <p className="page-subtitle">
-          Flow: create <strong>Department</strong> → create <strong>Test</strong> → create <strong>Parameter</strong> → assign parameters to the
-          test → set <strong>normal ranges</strong>.
+        <h1 className="page-title flex items-center gap-2.5">
+          <FlaskConical className="h-6 w-6 text-primary" aria-hidden />
+          Test Catalog Setup
+        </h1>
+        <p className="page-subtitle mt-1">
+          Follow the steps below: create a{" "}
+          <strong className="text-foreground">Department</strong>, then a{" "}
+          <strong className="text-foreground">Test</strong>, add{" "}
+          <strong className="text-foreground">Parameters</strong>, assign them,
+          and set <strong className="text-foreground">normal ranges</strong>.
         </p>
       </div>
 
-      <div className="card">
-        <h2 className="card-title">Step 1–3: Create master data</h2>
-        <div className="form-grid">
-          <form onSubmit={(e) => void createDepartment(e)}>
-            <label className="form-label">
-              Department
-              <div style={{ display: "flex", gap: 8 }}>
-                <input value={newDepartmentName} onChange={(e) => setNewDepartmentName(e.target.value)} placeholder="e.g. Hematology" />
-                <button type="submit" disabled={busy || !newDepartmentName.trim()}>
-                  Create
-                </button>
-              </div>
-            </label>
-          </form>
+      {/* ── Step progress bar ── */}
+      <div className="flex items-center gap-2 px-1 flex-wrap">
+        <StepBadge n={1} active />
+        <span className="text-xs font-medium text-foreground">Department</span>
+        <StepArrow />
+        <StepBadge n={2} />
+        <span className="text-xs font-medium text-foreground">Test</span>
+        <StepArrow />
+        <StepBadge n={3} />
+        <span className="text-xs font-medium text-foreground">Parameter</span>
+        <StepArrow />
+        <StepBadge n={4} />
+        <span className="text-xs font-medium text-foreground">Assign</span>
+        <StepArrow />
+        <StepBadge n={5} />
+        <span className="text-xs font-medium text-foreground">Ranges</span>
+      </div>
 
-          <form onSubmit={(e) => void createTest(e)}>
-            <label className="form-label">
-              Test (created inside selected department)
-              <div style={{ display: "flex", gap: 8 }}>
-                <input value={newTestName} onChange={(e) => setNewTestName(e.target.value)} placeholder="e.g. CBC" />
-                <input value={newTestCode} onChange={(e) => setNewTestCode(e.target.value)} placeholder="Code (optional)" style={{ maxWidth: 160 }} />
-                <button type="submit" disabled={busy || !departmentId || !newTestName.trim()}>
-                  Create
-                </button>
-              </div>
-            </label>
-          </form>
+      {/* ── Toast ── */}
+      <Toast msg={msg} onDismiss={() => setMsg("")} />
 
-          <form onSubmit={(e) => void createParameter(e)}>
-            <label className="form-label">
-              Parameter (global master list)
-              <div style={{ display: "flex", gap: 8 }}>
-                <input value={newParameterName} onChange={(e) => setNewParameterName(e.target.value)} placeholder="e.g. Hemoglobin" />
-                <input value={newParameterUnit} onChange={(e) => setNewParameterUnit(e.target.value)} placeholder="Unit (optional)" style={{ maxWidth: 160 }} />
-                <button type="submit" disabled={busy || !newParameterName.trim()}>
-                  Create
-                </button>
-              </div>
-            </label>
-          </form>
+      {/* ━━━ STEP 1-3: Create master data ━━━ */}
+      <SectionCard>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+          <h2 className="text-base font-semibold flex items-center gap-2">
+            <span className="inline-flex items-center gap-1 text-xs bg-primary/10 text-primary px-2.5 py-0.5 rounded-full font-bold">
+              Steps 1–3
+            </span>
+            Create master data
+          </h2>
+          <span className="text-xs text-muted-foreground">
+            Build your catalog hierarchy: Department → Test Panel → Parameter
+          </span>
         </div>
 
-        {msg ? <p className="text-muted">{msg}</p> : null}
+        <div className="grid gap-5 md:grid-cols-3">
+          {/* — Step 1: Department — */}
+          <div className="flex flex-col justify-between rounded-xl border border-border/80 bg-muted/20 p-4 shadow-sm hover:border-primary/30 transition-colors">
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <span className="flex h-6 w-6 items-center justify-center rounded-md bg-primary/15 text-xs font-bold text-primary">
+                  1
+                </span>
+                <div>
+                  <h3 className="text-sm font-semibold text-foreground flex items-center gap-1.5">
+                    <Building2 className="h-4 w-4 text-primary" aria-hidden />
+                    Department Master
+                  </h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    Define lab section
+                  </p>
+                </div>
+              </div>
 
-        <h2 className="card-title" style={{ marginTop: 16 }}>Step 4: Assign parameters to a test</h2>
-        <div className="form-grid">
-          <label className="form-label">
-            Department
-            <select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
-              {departments.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="form-label">
-            Test
-            <select value={testId} onChange={(e) => setTestId(e.target.value)}>
-              {tests.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="form-label">
-            Parameter (selected parameter is used in Step 5)
-            <select value={parameterId} onChange={(e) => setParameterId(e.target.value)}>
-              {assignedParameters.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                  {p.unit ? ` (${p.unit})` : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-
-        <div className="form-grid" style={{ marginTop: 12 }}>
-          <label className="form-label">
-            Assign parameter to selected test
-            <div style={{ display: "flex", gap: 8 }}>
-              <select value={assignParameterId} onChange={(e) => setAssignParameterId(e.target.value)} style={{ flex: 1 }}>
-                {allParameters.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                    {p.unit ? ` (${p.unit})` : ""}
-                  </option>
-                ))}
-              </select>
-              <button type="button" onClick={() => void assignParameter()} disabled={busy || !testId || !assignParameterId}>
-                Assign
-              </button>
+              <form id="create-dept-form" onSubmit={(e) => void createDepartment(e)} className="space-y-2 pt-1">
+                <div>
+                  <label className="text-xs font-medium text-muted-foreground mb-1 block">
+                    Department Name
+                  </label>
+                  <input
+                    className={inputCls}
+                    value={newDepartmentName}
+                    onChange={(e) => setNewDepartmentName(e.target.value)}
+                    placeholder="e.g. Hematology"
+                  />
+                </div>
+              </form>
             </div>
+
+            <button
+              form="create-dept-form"
+              type="submit"
+              className={`${btnPrimary} w-full mt-4`}
+              disabled={busy || !newDepartmentName.trim()}
+            >
+              <Plus className="h-4 w-4" aria-hidden />
+              Create Department
+            </button>
+          </div>
+
+          {/* — Step 2: Test — */}
+          <div className="flex flex-col justify-between rounded-xl border border-border/80 bg-muted/20 p-4 shadow-sm hover:border-primary/30 transition-colors">
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <span className="flex h-6 w-6 items-center justify-center rounded-md bg-primary/15 text-xs font-bold text-primary">
+                  2
+                </span>
+                <div>
+                  <h3 className="text-sm font-semibold text-foreground flex items-center gap-1.5">
+                    <TestTubes className="h-4 w-4 text-primary" aria-hidden />
+                    Test Panel Master
+                  </h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    Created inside selected department
+                  </p>
+                </div>
+              </div>
+
+              <form id="create-test-form" onSubmit={(e) => void createTest(e)} className="space-y-2.5 pt-1">
+                <div>
+                  <label className="text-xs font-medium text-muted-foreground mb-1 block">
+                    Target Department
+                  </label>
+                  <select
+                    className={selectCls}
+                    value={departmentId}
+                    onChange={(e) => setDepartmentId(e.target.value)}
+                    disabled={departments.length === 0}
+                  >
+                    {departments.length === 0 ? (
+                      <option value="">No departments yet</option>
+                    ) : (
+                      departments.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.name}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-5 gap-2">
+                  <div className="col-span-3">
+                    <label className="text-xs font-medium text-muted-foreground mb-1 block">
+                      Test Name
+                    </label>
+                    <input
+                      className={inputCls}
+                      value={newTestName}
+                      onChange={(e) => setNewTestName(e.target.value)}
+                      placeholder="e.g. CBC"
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="text-xs font-medium text-muted-foreground mb-1 block">
+                      Code
+                    </label>
+                    <input
+                      className={inputCls}
+                      value={newTestCode}
+                      onChange={(e) => setNewTestCode(e.target.value)}
+                      placeholder="TST_CBC"
+                    />
+                  </div>
+                </div>
+              </form>
+            </div>
+
+            <button
+              form="create-test-form"
+              type="submit"
+              className={`${btnPrimary} w-full mt-4`}
+              disabled={busy || !departmentId || !newTestName.trim()}
+            >
+              <Plus className="h-4 w-4" aria-hidden />
+              Create Test Panel
+            </button>
+          </div>
+
+          {/* — Step 3: Parameter — */}
+          <div className="flex flex-col justify-between rounded-xl border border-border/80 bg-muted/20 p-4 shadow-sm hover:border-primary/30 transition-colors">
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <span className="flex h-6 w-6 items-center justify-center rounded-md bg-primary/15 text-xs font-bold text-primary">
+                  3
+                </span>
+                <div>
+                  <h3 className="text-sm font-semibold text-foreground flex items-center gap-1.5">
+                    <Ruler className="h-4 w-4 text-primary" aria-hidden />
+                    Parameter Master
+                  </h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    Global analyte master list
+                  </p>
+                </div>
+              </div>
+
+              <form
+                id="create-param-form"
+                onSubmit={(e) => void createParameter(e)}
+                className="space-y-2.5 pt-1"
+              >
+                <div className="grid grid-cols-5 gap-2">
+                  <div className="col-span-3">
+                    <label className="text-xs font-medium text-muted-foreground mb-1 block">
+                      Parameter Name
+                    </label>
+                    <input
+                      className={inputCls}
+                      value={newParameterName}
+                      onChange={(e) => setNewParameterName(e.target.value)}
+                      placeholder="e.g. Hemoglobin"
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="text-xs font-medium text-muted-foreground mb-1 block">
+                      Unit
+                    </label>
+                    <input
+                      className={inputCls}
+                      value={newParameterUnit}
+                      onChange={(e) => setNewParameterUnit(e.target.value)}
+                      placeholder="g/dL"
+                    />
+                  </div>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Can be linked to any test panel in Step 4.
+                </p>
+              </form>
+            </div>
+
+            <button
+              form="create-param-form"
+              type="submit"
+              className={`${btnPrimary} w-full mt-4`}
+              disabled={busy || !newParameterName.trim()}
+            >
+              <Plus className="h-4 w-4" aria-hidden />
+              Create Parameter
+            </button>
+          </div>
+        </div>
+      </SectionCard>
+
+      {/* ━━━ STEP 4: Assign parameters ━━━ */}
+      <SectionCard>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+          <h2 className="text-base font-semibold flex items-center gap-2">
+            <span className="inline-flex items-center gap-1 text-xs bg-primary/10 text-primary px-2.5 py-0.5 rounded-full font-bold">
+              Step 4
+            </span>
+            Assign parameters to a test panel
+          </h2>
+          <span className="text-xs text-muted-foreground">
+            Link analytes to tests and select which one to calibrate ranges for
+          </span>
+        </div>
+
+        {/* Selector row */}
+        <div className="grid gap-4 sm:grid-cols-3 mb-6 p-4 rounded-xl bg-muted/20 border border-border">
+          <label className="space-y-1.5">
+            <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              1. Department
+            </span>
+            <select
+              className={selectCls}
+              value={departmentId}
+              onChange={(e) => setDepartmentId(e.target.value)}
+            >
+              {departments.length === 0 ? (
+                <option value="">No departments</option>
+              ) : (
+                departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))
+              )}
+            </select>
           </label>
-          <div className="form-label">
-            Assigned parameters
-            <div className="table-scroll">
-              <table className="data-table">
+
+          <label className="space-y-1.5">
+            <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              2. Test Panel
+            </span>
+            <select
+              className={selectCls}
+              value={testId}
+              onChange={(e) => setTestId(e.target.value)}
+            >
+              {tests.length === 0 ? (
+                <option value="">No tests in this department</option>
+              ) : (
+                tests.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} {t.code ? `(${t.code})` : ""}
+                  </option>
+                ))
+              )}
+            </select>
+          </label>
+
+          <label className="space-y-1.5">
+            <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              3. Parameter for Step 5
+            </span>
+            <select
+              className={selectCls}
+              value={parameterId}
+              onChange={(e) => setParameterId(e.target.value)}
+              disabled={assignedParameters.length === 0}
+            >
+              {assignedParameters.length === 0 ? (
+                <option value="">No parameters assigned yet</option>
+              ) : (
+                assignedParameters.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} {p.unit ? `(${p.unit})` : ""}
+                  </option>
+                ))
+              )}
+            </select>
+            <span className="text-[10px] text-muted-foreground block">
+              Active parameter for configuring normal ranges below
+            </span>
+          </label>
+        </div>
+
+        {/* Assign action & table */}
+        <div className="grid gap-6 lg:grid-cols-2">
+          {/* Form to assign */}
+          <div className="space-y-3 rounded-xl border border-border/80 p-4 bg-muted/15 flex flex-col justify-between">
+            <div className="space-y-2">
+              <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground flex items-center gap-1.5">
+                <Link2 className="h-4 w-4 text-primary" />
+                Assign Global Parameter
+              </span>
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                Choose an analyte from your master catalog to associate with{" "}
+                <strong className="text-foreground">
+                  {tests.find((t) => t.id === testId)?.name || "selected test"}
+                </strong>
+                .
+              </p>
+              <div className="pt-2">
+                <label className="text-xs font-medium text-muted-foreground mb-1 block">
+                  Select Analyte
+                </label>
+                <select
+                  className={selectCls}
+                  value={assignParameterId}
+                  onChange={(e) => setAssignParameterId(e.target.value)}
+                  disabled={allParameters.length === 0}
+                >
+                  {allParameters.length === 0 ? (
+                    <option value="">No parameters available (create one above)</option>
+                  ) : (
+                    allParameters.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} {p.unit ? `(${p.unit})` : ""}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className={`${btnPrimary} w-full mt-3`}
+              onClick={() => void assignParameter()}
+              disabled={busy || !testId || !assignParameterId}
+            >
+              <Link2 className="h-4 w-4" aria-hidden />
+              Assign Parameter to Test
+            </button>
+          </div>
+
+          {/* Assigned list table */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Assigned Parameters ({assignedParameters.length})
+              </span>
+              <span className="text-[11px] text-muted-foreground">
+                Click row to select for Step 5
+              </span>
+            </div>
+            <div className="rounded-xl border border-border overflow-hidden bg-card">
+              <table className="w-full text-sm">
                 <thead>
-                  <tr>
-                    <th>Name</th>
-                    <th>Unit</th>
-                    <th />
+                  <tr className="bg-muted/40 border-b border-border">
+                    <th className="text-left px-3.5 py-2.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      Name
+                    </th>
+                    <th className="text-left px-3.5 py-2.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      Unit
+                    </th>
+                    <th className="text-center px-3 py-2.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground w-20">
+                      Status
+                    </th>
+                    <th className="w-10 px-2" />
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="divide-y divide-border">
                   {assignedParameters.length === 0 ? (
                     <tr>
-                      <td colSpan={3} className="text-muted">
-                        No parameters assigned yet.
+                      <td
+                        colSpan={4}
+                        className="px-4 py-8 text-center text-muted-foreground text-sm"
+                      >
+                        No parameters assigned to this test yet.
                       </td>
                     </tr>
                   ) : (
-                    assignedParameters.map((p) => (
-                      <tr key={p.assignmentId}>
-                        <td>{p.name}</td>
-                        <td>{p.unit ?? "—"}</td>
-                        <td style={{ textAlign: "right" }}>
-                          <button type="button" onClick={() => void unassignParameter(p.id)} disabled={busy}>
-                            Remove
-                          </button>
-                        </td>
-                      </tr>
-                    ))
+                    assignedParameters.map((p) => {
+                      const isSelected = p.id === parameterId;
+                      return (
+                        <tr
+                          key={p.assignmentId}
+                          onClick={() => setParameterId(p.id)}
+                          className={`cursor-pointer transition-colors ${
+                            isSelected
+                              ? "bg-primary/10 font-medium"
+                              : "hover:bg-muted/30"
+                          }`}
+                        >
+                          <td className="px-3.5 py-2.5">{p.name}</td>
+                          <td className="px-3.5 py-2.5 text-muted-foreground">
+                            {p.unit ? (
+                              <span className="inline-block px-2 py-0.5 text-xs rounded bg-muted/60 font-mono">
+                                {p.unit}
+                              </span>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-center">
+                            {isSelected ? (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-primary text-primary-foreground">
+                                Active
+                              </span>
+                            ) : (
+                              <span className="text-[11px] text-muted-foreground">
+                                Select
+                              </span>
+                            )}
+                          </td>
+                          <td
+                            className="px-2 py-2 text-right"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              className="p-1.5 rounded-md hover:bg-medical-rose/10 text-muted-foreground hover:text-medical-rose transition-colors"
+                              onClick={() => void unassignParameter(p.id)}
+                              disabled={busy}
+                              title="Remove"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
             </div>
           </div>
         </div>
-      </div>
+      </SectionCard>
 
-      <div className="card">
-        <h2 className="card-title">Step 5: Normal ranges</h2>
-        <p className="text-muted" style={{ marginTop: 0 }}>
-          Parameter: <strong>{selectedParameter?.name ?? "—"}</strong>
-        </p>
+      {/* ━━━ STEP 5: Normal ranges ━━━ */}
+      <SectionCard>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+          <div>
+            <h2 className="text-base font-semibold flex items-center gap-2">
+              <span className="inline-flex items-center gap-1 text-xs bg-primary/10 text-primary px-2.5 py-0.5 rounded-full font-bold">
+                Step 5
+              </span>
+              Normal & Reference Ranges
+            </h2>
+            <p className="text-xs text-muted-foreground mt-1">
+              Configuring demographic reference intervals for:{" "}
+              {selectedParameter ? (
+                <span className="font-semibold text-primary">
+                  {selectedParameter.name}
+                  {selectedParameter.unit ? ` (${selectedParameter.unit})` : ""}
+                </span>
+              ) : (
+                <span className="italic text-muted-foreground">None selected (choose in Step 4)</span>
+              )}
+            </p>
+          </div>
+          {selectedParameter && (
+            <span className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-primary/10 text-primary font-medium self-start sm:self-auto">
+              Unit: {selectedParameter.unit || "None"}
+            </span>
+          )}
+        </div>
+
         <form onSubmit={(e) => void save(e)}>
-          <div className="table-scroll">
-            <table className="data-table">
+          <div className="overflow-x-auto rounded-lg border border-border">
+            <table className="w-full text-sm">
               <thead>
-                <tr>
-                  <th>Gender</th>
-                  <th>Age min</th>
-                  <th>Age max</th>
-                  <th>Normal min</th>
-                  <th>Normal max</th>
-                  <th />
+                <tr className="bg-muted/50">
+                  <th className="text-left px-3 py-2.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Gender
+                  </th>
+                  <th className="text-left px-3 py-2.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Age min
+                  </th>
+                  <th className="text-left px-3 py-2.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Age max
+                  </th>
+                  <th className="text-left px-3 py-2.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Normal min
+                  </th>
+                  <th className="text-left px-3 py-2.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Normal max
+                  </th>
+                  <th className="w-10" />
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-border">
                 {rules.map((r, idx) => (
-                  <tr key={idx}>
-                    <td>
+                  <tr
+                    key={idx}
+                    className="hover:bg-muted/30 transition-colors"
+                  >
+                    <td className="px-3 py-2">
                       <select
+                        className={`${selectCls} min-w-[100px]`}
                         value={r.gender}
                         onChange={(e) =>
-                          setRules((prev) => prev.map((x, i) => (i === idx ? { ...x, gender: e.target.value as Gender } : x)))
+                          setRules((prev) =>
+                            prev.map((x, i) =>
+                              i === idx
+                                ? {
+                                    ...x,
+                                    gender: e.target.value as Gender,
+                                  }
+                                : x
+                            )
+                          )
                         }
                       >
-                        <option value="ALL">ALL</option>
-                        <option value="MALE">MALE</option>
-                        <option value="FEMALE">FEMALE</option>
-                        <option value="OTHER">OTHER</option>
+                        <option value="ALL">All</option>
+                        <option value="MALE">Male</option>
+                        <option value="FEMALE">Female</option>
+                        <option value="OTHER">Other</option>
                       </select>
                     </td>
-                    <td>
+                    <td className="px-3 py-2">
                       <input
                         type="number"
+                        className={`${inputCls} w-24`}
                         value={r.ageMin ?? ""}
                         onChange={(e) =>
-                          setRules((prev) => prev.map((x, i) => (i === idx ? { ...x, ageMin: e.target.value === "" ? null : Number(e.target.value) } : x)))
+                          setRules((prev) =>
+                            prev.map((x, i) =>
+                              i === idx
+                                ? {
+                                    ...x,
+                                    ageMin:
+                                      e.target.value === ""
+                                        ? null
+                                        : Number(e.target.value),
+                                  }
+                                : x
+                            )
+                          )
                         }
                         min={0}
                         max={120}
                       />
                     </td>
-                    <td>
+                    <td className="px-3 py-2">
                       <input
                         type="number"
+                        className={`${inputCls} w-24`}
                         value={r.ageMax ?? ""}
                         onChange={(e) =>
-                          setRules((prev) => prev.map((x, i) => (i === idx ? { ...x, ageMax: e.target.value === "" ? null : Number(e.target.value) } : x)))
+                          setRules((prev) =>
+                            prev.map((x, i) =>
+                              i === idx
+                                ? {
+                                    ...x,
+                                    ageMax:
+                                      e.target.value === ""
+                                        ? null
+                                        : Number(e.target.value),
+                                  }
+                                : x
+                            )
+                          )
                         }
                         min={0}
                         max={120}
                       />
                     </td>
-                    <td>
+                    <td className="px-3 py-2">
                       <input
                         type="number"
                         step="any"
+                        className={`${inputCls} w-28`}
                         value={r.normalMin ?? ""}
                         onChange={(e) =>
-                          setRules((prev) => prev.map((x, i) => (i === idx ? { ...x, normalMin: e.target.value === "" ? null : Number(e.target.value) } : x)))
+                          setRules((prev) =>
+                            prev.map((x, i) =>
+                              i === idx
+                                ? {
+                                    ...x,
+                                    normalMin:
+                                      e.target.value === ""
+                                        ? null
+                                        : Number(e.target.value),
+                                  }
+                                : x
+                            )
+                          )
                         }
                       />
                     </td>
-                    <td>
+                    <td className="px-3 py-2">
                       <input
                         type="number"
                         step="any"
+                        className={`${inputCls} w-28`}
                         value={r.normalMax ?? ""}
                         onChange={(e) =>
-                          setRules((prev) => prev.map((x, i) => (i === idx ? { ...x, normalMax: e.target.value === "" ? null : Number(e.target.value) } : x)))
+                          setRules((prev) =>
+                            prev.map((x, i) =>
+                              i === idx
+                                ? {
+                                    ...x,
+                                    normalMax:
+                                      e.target.value === ""
+                                        ? null
+                                        : Number(e.target.value),
+                                  }
+                                : x
+                            )
+                          )
                         }
                       />
                     </td>
-                    <td>
+                    <td className="px-2 py-2 text-center">
                       <button
                         type="button"
-                        className="btn btn-text"
-                        onClick={() => setRules((prev) => prev.filter((_, i) => i !== idx))}
+                        className="p-1.5 rounded-md hover:bg-medical-rose/10 text-muted-foreground hover:text-medical-rose transition-colors disabled:opacity-30"
+                        onClick={() =>
+                          setRules((prev) =>
+                            prev.filter((_, i) => i !== idx)
+                          )
+                        }
                         disabled={rules.length <= 1}
+                        title="Remove rule"
                       >
-                        Remove
+                        <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </td>
                   </tr>
@@ -474,18 +1046,28 @@ export const CatalogPage = (): JSX.Element => {
             </table>
           </div>
 
-          <div className="form-actions">
-            <button type="button" className="btn btn-secondary" onClick={() => setRules((prev) => [...prev, emptyRule()])}>
-              Add row
+          {/* Actions */}
+          <div className="flex items-center gap-3 mt-4">
+            <button
+              type="button"
+              className={btnGhost}
+              onClick={() => setRules((prev) => [...prev, emptyRule()])}
+            >
+              <Plus className="h-4 w-4" aria-hidden />
+              Add rule
             </button>
-            <button type="submit" className="btn btn-primary" disabled={busy || !parameterId}>
-              {busy ? "Saving…" : "Save"}
+            <div className="flex-1" />
+            <button
+              type="submit"
+              className={btnPrimary}
+              disabled={busy || !parameterId}
+            >
+              <Save className="h-4 w-4" aria-hidden />
+              {busy ? "Saving…" : "Save ranges"}
             </button>
           </div>
         </form>
-        {msg ? <p className={msg.includes("failed") ? "text-error" : "text-success"}>{msg}</p> : null}
-      </div>
+      </SectionCard>
     </section>
   );
 };
-

@@ -105,20 +105,42 @@ const displayParameterName = (name: string, unit: string | null): string => {
 
 /**
  * Result table columns (fixed so H/L never collides with the value).
- * Unit column is intentionally wider for values like mL/min/1.73m2.
+ * Dynamic sizing based on whether the 5th 'Method' column is enabled.
  */
-const COL = {
-  paramX: 40,
-  paramW: 150,
-  resultX: 195,
-  resultW: 46,
-  flagX: 244,
-  flagW: 16,
-  unitX: 264,
-  unitW: 92,
-  refX: 362,
-  refW: 183
+const resolveCol = (showMethod: boolean) => {
+  if (showMethod) {
+    return {
+      paramX: 40,
+      paramW: 130,
+      resultX: 174,
+      resultW: 44,
+      flagX: 220,
+      flagW: 16,
+      unitX: 238,
+      unitW: 66,
+      refX: 308,
+      refW: 114,
+      methodX: 426,
+      methodW: 119
+    };
+  }
+  return {
+    paramX: 40,
+    paramW: 150,
+    resultX: 195,
+    resultW: 46,
+    flagX: 244,
+    flagW: 16,
+    unitX: 264,
+    unitW: 92,
+    refX: 362,
+    refW: 183,
+    methodX: 0,
+    methodW: 0
+  };
 };
+
+const COL = resolveCol(false);
 
 /** PDFKit leaves doc.x at the right after lineBreak:false cells — always reset before flow text. */
 const resetFlow = (doc: PDFKit.PDFDocument): void => {
@@ -194,14 +216,215 @@ type ReportContext = {
   pathologistName: string;
   barcodePng: Buffer;
   logoPng: Buffer | null;
+  secondaryLogoPng: Buffer | null;
   detailed: boolean;
 };
 
 const resolveLayout = (branding: TenantBranding): ReportLayoutConfig =>
   parseReportLayout(branding.reportLayout ?? null);
 
-const drawLetterhead = (doc: PDFKit.PDFDocument, ctx: ReportContext): number => {
-  const { branding, labName, barcodePng, logoPng, layout } = ctx;
+const drawSplitLetterhead = (doc: PDFKit.PDFDocument, ctx: ReportContext): number => {
+  const { branding, labName, barcodePng, logoPng, secondaryLogoPng, layout } = ctx;
+  const primary = branding.primaryColor || "#0b5cab";
+  const header = layout.header;
+  const startY = 24;
+
+  const leftX = PAGE.left;
+  const leftW = 230;
+  let leftY = startY;
+
+  if (isFieldEnabled(header.fields, "logo") && logoPng) {
+    try {
+      doc.image(logoPng, leftX, leftY, { fit: [54, 38] });
+      leftY += 42;
+    } catch {
+      /* ignore */
+    }
+  }
+
+  if (isFieldEnabled(header.fields, "labName") && labName.trim()) {
+    doc.font("Helvetica-Bold").fontSize(13).fillColor(primary).text(labName, leftX, leftY, { width: leftW });
+    leftY = doc.y + 2;
+  }
+
+  if (isFieldEnabled(header.fields, "tagline") && branding.tagline?.trim()) {
+    doc.font("Helvetica").fontSize(7.5).fillColor("#555").text(branding.tagline.trim(), leftX, leftY, { width: leftW });
+    leftY = doc.y + 2;
+  }
+
+  if (isFieldEnabled(header.fields, "address") && branding.labHeaderAddress?.trim()) {
+    doc.font("Helvetica").fontSize(7).fillColor("#333").text(branding.labHeaderAddress.trim(), leftX, leftY, { width: leftW });
+    leftY = doc.y + 2;
+  }
+
+  if (isFieldEnabled(header.fields, "phone") && branding.phone?.trim()) {
+    doc.font("Helvetica").fontSize(7).fillColor("#333").text(`Tel: ${branding.phone.trim()}`, leftX, leftY, { width: leftW });
+    leftY = doc.y + 2;
+  }
+
+  const medDir = (branding.medicalDirector || "MEDICAL DIRECTOR, LABORATORY").trim();
+  if (isFieldEnabled(header.fields, "medicalDirector") || medDir) {
+    doc.font("Helvetica-Bold").fontSize(7.5).fillColor(primary).text(medDir, leftX, leftY, { width: leftW });
+    leftY = doc.y + 2;
+  }
+
+  const leftCustom = header.customFields.filter((f) => f.enabled && f.group === "left");
+  for (const cf of leftCustom) {
+    doc.font("Helvetica-Bold").fontSize(7).fillColor("#444").text(`${cf.label}: `, leftX, leftY, { continued: true });
+    doc.font("Helvetica").fillColor("#111").text(cf.value, { width: leftW });
+    leftY = doc.y + 1;
+  }
+
+  const rightX = PAGE.left + 242;
+  const rightW = PAGE.width - 242;
+  let rightY = startY;
+
+  if (isFieldEnabled(header.fields, "secondaryLogo") && secondaryLogoPng) {
+    try {
+      doc.image(secondaryLogoPng, rightX + rightW - 68, rightY, { fit: [65, 34] });
+    } catch {
+      /* ignore */
+    }
+  } else if (isFieldEnabled(header.fields, "barcode")) {
+    try {
+      doc.image(barcodePng, rightX + rightW - 115, rightY, { width: 115, height: 32 });
+    } catch {
+      /* ignore */
+    }
+  }
+
+  const rightCustom = header.customFields.filter((f) => f.enabled && f.group === "right");
+  let ry = rightY + 36;
+  for (const cf of rightCustom) {
+    doc.font("Helvetica-Bold").fontSize(7).fillColor("#b91c1c").text(`${cf.label.toUpperCase()}: `, rightX, ry, { continued: true });
+    doc.font("Helvetica-Bold").fillColor("#111").text(cf.value, { width: rightW - 120 });
+    ry = doc.y + 1;
+  }
+
+  const reportTitle = (header.reportTitle || "LABORATORY REPORT").trim();
+  doc.font("Helvetica-Bold").fontSize(13).fillColor(primary).text(reportTitle, rightX, Math.max(ry, leftY - 14), {
+    width: rightW,
+    align: "left"
+  });
+
+  const maxY = Math.max(leftY, doc.y + 16, startY + 68);
+
+  doc.moveTo(PAGE.left + 236, startY).lineTo(PAGE.left + 236, maxY).stroke("#cbd5e1");
+  doc.lineWidth(1.2).moveTo(PAGE.left, maxY + 4).lineTo(PAGE.right, maxY + 4).stroke(primary);
+  doc.lineWidth(1);
+
+  return maxY + 8;
+};
+
+const drawModernLetterhead = (doc: PDFKit.PDFDocument, ctx: ReportContext): number => {
+  const { branding, labName, barcodePng, logoPng, secondaryLogoPng, layout } = ctx;
+  const primary = branding.primaryColor || "#0b5cab";
+  const secondary = branding.secondaryColor || "#b91c1c";
+  const header = layout.header;
+  const startY = 24;
+
+  let x = PAGE.left;
+  if (isFieldEnabled(header.fields, "logo") && logoPng) {
+    try {
+      doc.image(logoPng, x, startY, { fit: [54, 42] });
+      x += 60;
+    } catch {
+      /* ignore */
+    }
+  }
+
+  for (const field of sortedEnabled(header.fields, "left")) {
+    if (field.id === "nablBadge") {
+      doc.roundedRect(x, startY + 2, 52, 32, 3).fillAndStroke(primary, primary);
+      doc.fillColor("#fff").font("Helvetica-Bold").fontSize(8.5).text("NABL", x + 12, startY + 7);
+      const reg = branding.nablRegNo?.trim();
+      if (reg) {
+        doc.font("Helvetica").fontSize(5).text(reg, x + 2, startY + 20, { width: 48, align: "center" });
+      }
+      x += 58;
+    } else if (field.id === "nabhBadge") {
+      doc.roundedRect(x, startY + 2, 52, 32, 3).fillAndStroke(secondary, secondary);
+      doc.fillColor("#fff").font("Helvetica-Bold").fontSize(8.5).text("NABH", x + 12, startY + 12);
+      x += 58;
+    }
+  }
+
+  const leftDetailsX = x;
+  let textY = startY;
+  if (isFieldEnabled(header.fields, "labName") && labName.trim()) {
+    doc.fillColor(primary).font("Helvetica-Bold").fontSize(13.5).text(labName, leftDetailsX, textY, { width: 230 });
+    textY = doc.y + 1;
+  }
+  const tagline = (branding.tagline || "").trim();
+  if (isFieldEnabled(header.fields, "tagline") && tagline) {
+    doc.fillColor("#475569").font("Helvetica-Bold").fontSize(7.5).text(tagline, leftDetailsX, textY, { width: 230 });
+    textY = doc.y + 1;
+  }
+  if (isFieldEnabled(header.fields, "accreditationLine") && branding.accreditationLine?.trim()) {
+    doc.fillColor("#64748b").font("Helvetica").fontSize(6.5).text(branding.accreditationLine.trim(), leftDetailsX, textY, { width: 230 });
+    textY = doc.y + 1;
+  }
+
+  const rightX = 380;
+  const rightW = PAGE.right - rightX;
+  let rightY = startY;
+
+  if (isFieldEnabled(header.fields, "secondaryLogo") && secondaryLogoPng) {
+    try {
+      doc.image(secondaryLogoPng, rightX + rightW - 65, rightY, { fit: [60, 32] });
+      rightY += 34;
+    } catch {
+      /* ignore */
+    }
+  } else if (isFieldEnabled(header.fields, "barcode")) {
+    try {
+      doc.image(barcodePng, rightX + rightW - 110, rightY, { width: 110, height: 28 });
+      rightY += 30;
+    } catch {
+      /* ignore */
+    }
+  }
+
+  if (isFieldEnabled(header.fields, "phone") && branding.phone?.trim()) {
+    doc.font("Helvetica").fontSize(6.5).fillColor("#334155").text(`Phone: ${branding.phone.trim()}`, rightX, rightY, { width: rightW, align: "right" });
+    rightY = doc.y + 1;
+  }
+  if (isFieldEnabled(header.fields, "email") && branding.email?.trim()) {
+    doc.font("Helvetica").fontSize(6.5).fillColor("#334155").text(`Email: ${branding.email.trim()}`, rightX, rightY, { width: rightW, align: "right" });
+    rightY = doc.y + 1;
+  }
+  if (isFieldEnabled(header.fields, "website") && branding.website?.trim()) {
+    doc.font("Helvetica").fontSize(6.5).fillColor(primary).text(branding.website.trim(), rightX, rightY, { width: rightW, align: "right" });
+    rightY = doc.y + 1;
+  }
+
+  let bottomY = Math.max(textY, rightY, startY + 44);
+  if (isFieldEnabled(header.fields, "address") && branding.labHeaderAddress?.trim()) {
+    doc.font("Helvetica").fontSize(6.5).fillColor("#475569").text(branding.labHeaderAddress.trim(), PAGE.left, bottomY + 2, {
+      width: PAGE.width,
+      align: header.contactAlign || "left"
+    });
+    bottomY = doc.y + 2;
+  }
+
+  const enabledCustom = header.customFields.filter((f) => f.enabled);
+  if (enabledCustom.length > 0) {
+    const customLine = enabledCustom.map((c) => `${c.label}: ${c.value}`).join("  |  ");
+    doc.font("Helvetica-Bold").fontSize(6.5).fillColor(primary).text(customLine, PAGE.left, bottomY + 1, {
+      width: PAGE.width,
+      align: "center"
+    });
+    bottomY = doc.y + 2;
+  }
+
+  doc.lineWidth(1.5).moveTo(PAGE.left, bottomY + 3).lineTo(PAGE.right, bottomY + 3).stroke(primary);
+  doc.lineWidth(1);
+
+  return bottomY + 7;
+};
+
+const drawClassicLetterhead = (doc: PDFKit.PDFDocument, ctx: ReportContext): number => {
+  const { branding, labName, barcodePng, logoPng, secondaryLogoPng, layout } = ctx;
   const primary = branding.primaryColor || "#0b5cab";
   const secondary = branding.secondaryColor || "#b91c1c";
   const header = layout.header;
@@ -210,29 +433,35 @@ const drawLetterhead = (doc: PDFKit.PDFDocument, ctx: ReportContext): number => 
   for (const field of sortedEnabled(header.fields, "left")) {
     if (field.id === "logo" && logoPng) {
       try {
-        doc.image(logoPng, x, 28, { fit: [56, 40] });
-        x += 64;
+        doc.image(logoPng, x, 26, { fit: [54, 40] });
+        x += 60;
       } catch {
         /* ignore bad logo */
       }
     } else if (field.id === "nablBadge") {
-      doc.roundedRect(x, 28, 58, 34, 3).fillAndStroke(primary, primary);
-      doc.fillColor("#fff").font("Helvetica-Bold").fontSize(9).text("NABL", x + 14, 34);
+      doc.roundedRect(x, 26, 54, 34, 3).fillAndStroke(primary, primary);
+      doc.fillColor("#fff").font("Helvetica-Bold").fontSize(9).text("NABL", x + 13, 32);
       const reg = branding.nablRegNo?.trim();
       if (reg) {
-        doc.font("Helvetica").fontSize(5).text(reg, x + 4, 48, { width: 50, align: "center" });
+        doc.font("Helvetica").fontSize(5).text(reg, x + 3, 46, { width: 48, align: "center" });
       }
-      x += 66;
+      x += 60;
     } else if (field.id === "nabhBadge") {
-      doc.roundedRect(x, 28, 58, 34, 3).fillAndStroke(secondary, secondary);
-      doc.fillColor("#fff").font("Helvetica-Bold").fontSize(9).text("NABH", x + 14, 40);
-      x += 66;
+      doc.roundedRect(x, 26, 54, 34, 3).fillAndStroke(secondary, secondary);
+      doc.fillColor("#fff").font("Helvetica-Bold").fontSize(9).text("NABH", x + 13, 38);
+      x += 60;
     }
   }
 
-  if (isFieldEnabled(header.fields, "barcode")) {
+  if (isFieldEnabled(header.fields, "secondaryLogo") && secondaryLogoPng) {
     try {
-      doc.image(barcodePng, 430, 26, { width: 120, height: 36 });
+      doc.image(secondaryLogoPng, 480, 26, { fit: [60, 36] });
+    } catch {
+      /* ignore */
+    }
+  } else if (isFieldEnabled(header.fields, "barcode")) {
+    try {
+      doc.image(barcodePng, 430, 26, { width: 120, height: 34 });
     } catch {
       /* ignore bad barcode */
     }
@@ -240,11 +469,22 @@ const drawLetterhead = (doc: PDFKit.PDFDocument, ctx: ReportContext): number => 
 
   const titleAlign = header.titleAlign || "center";
   const contactAlign = header.contactAlign || "center";
-  doc.y = 72;
+  doc.y = 68;
 
   for (const field of sortedEnabled(header.fields, "center")) {
-    if (field.id === "labName" && labName.trim()) {
+    if (field.id === "reportTitle" && header.reportTitle?.trim()) {
+      doc.fillColor(primary).font("Helvetica-Bold").fontSize(10).text(header.reportTitle.trim(), PAGE.left, doc.y, {
+        align: field.align ?? titleAlign,
+        width: PAGE.width
+      });
+      doc.y += 2;
+    } else if (field.id === "labName" && labName.trim()) {
       doc.fillColor("#000").font("Helvetica-Bold").fontSize(14).text(labName, PAGE.left, doc.y, {
+        align: field.align ?? titleAlign,
+        width: PAGE.width
+      });
+    } else if (field.id === "tagline" && branding.tagline?.trim()) {
+      doc.font("Helvetica").fontSize(7.5).fillColor("#555").text(branding.tagline.trim(), PAGE.left, doc.y, {
         align: field.align ?? titleAlign,
         width: PAGE.width
       });
@@ -275,9 +515,25 @@ const drawLetterhead = (doc: PDFKit.PDFDocument, ctx: ReportContext): number => 
     });
   }
 
+  const enabledCustom = header.customFields.filter((f) => f.enabled);
+  if (enabledCustom.length > 0) {
+    const customLine = enabledCustom.map((c) => `${c.label}: ${c.value}`).join(" · ");
+    doc.font("Helvetica").fontSize(6.5).fillColor("#444").text(customLine, PAGE.left, doc.y + 2, {
+      align: "center",
+      width: PAGE.width
+    });
+  }
+
   const y = doc.y + 4;
   doc.moveTo(PAGE.left, y).lineTo(PAGE.right, y).stroke("#999");
   return y + 6;
+};
+
+const drawLetterhead = (doc: PDFKit.PDFDocument, ctx: ReportContext): number => {
+  const mode = ctx.layout.header.layoutMode;
+  if (mode === "split") return drawSplitLetterhead(doc, ctx);
+  if (mode === "classic") return drawClassicLetterhead(doc, ctx);
+  return drawModernLetterhead(doc, ctx);
 };
 
 const patientFieldValue = (
@@ -391,13 +647,18 @@ const ensureContentSpace = (doc: PDFKit.PDFDocument, needed: number, ctx: Report
   beginContentPage(doc, ctx);
 };
 
-const drawColumnHeaders = (doc: PDFKit.PDFDocument): void => {
+const drawColumnHeaders = (doc: PDFKit.PDFDocument, ctx: ReportContext): void => {
   const y = doc.y;
+  const showMethod = ctx.layout.table.showMethodColumn;
+  const col = resolveCol(showMethod);
   doc.font("Helvetica-Bold").fontSize(7).fillColor("#000");
-  doc.text("Parameter", COL.paramX, y, { width: COL.paramW, lineBreak: false });
-  doc.text("Result", COL.resultX, y, { width: COL.resultW + COL.flagW, lineBreak: false });
-  doc.text("Unit", COL.unitX, y, { width: COL.unitW, lineBreak: false });
-  doc.text("Biological Ref. Interval", COL.refX, y, { width: COL.refW, lineBreak: false });
+  doc.text("Parameter", col.paramX, y, { width: col.paramW, lineBreak: false });
+  doc.text("Result", col.resultX, y, { width: col.resultW + col.flagW, lineBreak: false });
+  doc.text("Unit", col.unitX, y, { width: col.unitW, lineBreak: false });
+  doc.text("Biological Ref. Interval", col.refX, y, { width: col.refW, lineBreak: false });
+  if (showMethod) {
+    doc.text("Method", col.methodX, y, { width: col.methodW, lineBreak: false });
+  }
   doc.moveTo(PAGE.left, y + 12).lineTo(PAGE.right, y + 12).stroke("#bbb");
   doc.x = PAGE.left;
   doc.y = y + 16;
@@ -407,10 +668,12 @@ const drawColumnHeaders = (doc: PDFKit.PDFDocument): void => {
 const ensureTableRowSpace = (doc: PDFKit.PDFDocument, needed: number, ctx: ReportContext): void => {
   if (doc.y + needed <= PAGE.contentBottom) return;
   beginContentPage(doc, ctx);
-  drawColumnHeaders(doc);
+  drawColumnHeaders(doc, ctx);
 };
 
-const drawResultRow = (doc: PDFKit.PDFDocument, e: LabResultEntryDto, y: number): number => {
+const drawResultRow = (doc: PDFKit.PDFDocument, e: LabResultEntryDto, y: number, ctx: ReportContext): number => {
+  const showMethod = ctx.layout.table.showMethodColumn;
+  const col = resolveCol(showMethod);
   const valueLabel = e.value == null ? String(e.valueText ?? "").trim() : String(e.value);
   let flag = "";
   if (e.flag === "H" || e.flag === "L") flag = e.flag;
@@ -420,15 +683,16 @@ const drawResultRow = (doc: PDFKit.PDFDocument, e: LabResultEntryDto, y: number)
 
   const critical = e.isCritical || e.flag === "CRITICAL";
   const abnormal = critical || e.isAbnormal || flag === "H" || flag === "L";
+  const highlight = ctx.layout.table.highlightAbnormal;
   const paramLabel = displayParameterName(e.parameterName, e.unit);
 
   doc.fontSize(8);
-  doc.fillColor(critical ? "#b91c1c" : "#000").font(abnormal ? "Helvetica-Bold" : "Helvetica");
-  doc.text(paramLabel, COL.paramX, y, { width: COL.paramW, lineBreak: false });
-  doc.text(valueLabel, COL.resultX, y, { width: COL.resultW, lineBreak: false });
+  doc.fillColor(critical && highlight ? "#b91c1c" : "#000").font(abnormal && highlight ? "Helvetica-Bold" : "Helvetica");
+  doc.text(paramLabel, col.paramX, y, { width: col.paramW, lineBreak: false });
+  doc.text(valueLabel, col.resultX, y, { width: col.resultW, lineBreak: false });
   if (flag) {
-    doc.fillColor("#b91c1c").font("Helvetica-Bold").text(flag, COL.flagX, y, {
-      width: COL.flagW,
+    doc.fillColor(highlight ? "#b91c1c" : "#000").font("Helvetica-Bold").text(flag, col.flagX, y, {
+      width: col.flagW,
       align: "center",
       lineBreak: false
     });
@@ -436,14 +700,22 @@ const drawResultRow = (doc: PDFKit.PDFDocument, e: LabResultEntryDto, y: number)
   doc.font("Helvetica").fillColor("#000");
   const unit = e.unit ?? "";
   // Long units (eGFR) use a slightly smaller size so they stay on one line in the unit column
-  doc.fontSize(unit.length > 12 ? 6.5 : 8).text(unit, COL.unitX, y + (unit.length > 12 ? 1 : 0), {
-    width: COL.unitW,
+  doc.fontSize(unit.length > 12 ? 6.5 : 8).text(unit, col.unitX, y + (unit.length > 12 ? 1 : 0), {
+    width: col.unitW,
     lineBreak: false
   });
-  doc.fontSize(8).text(e.referenceRange && e.referenceRange !== "—" ? e.referenceRange : "", COL.refX, y, {
-    width: COL.refW,
+  doc.fontSize(8).text(e.referenceRange && e.referenceRange !== "—" ? e.referenceRange : "", col.refX, y, {
+    width: col.refW,
     lineBreak: false
   });
+  if (showMethod) {
+    const meth = (e.methodology || "CLIA / Photometry").trim();
+    doc.fontSize(7).fillColor("#555").text(meth, col.methodX, y + 0.5, {
+      width: col.methodW,
+      lineBreak: false
+    });
+    doc.fillColor("#000");
+  }
   resetFlow(doc);
   return y + 14;
 };
@@ -473,11 +745,11 @@ const drawTestBlock = (
   });
   doc.moveDown(0.25);
   resetFlow(doc);
-  drawColumnHeaders(doc);
+  drawColumnHeaders(doc, ctx);
 
   for (const e of reportable) {
     ensureTableRowSpace(doc, 16, ctx);
-    doc.y = drawResultRow(doc, e, doc.y);
+    doc.y = drawResultRow(doc, e, doc.y, ctx);
   }
 
   if (ctx.detailed && result.technicianNote?.trim()) {
@@ -581,6 +853,24 @@ const drawSignaturesAndQr = async (
     leftBottom = Math.max(leftBottom, qrY + 56);
   }
 
+  if (ctx.detailed) {
+    const techX = showQr ? (showQrCaption ? 240 : 120) : PAGE.left + 160;
+    const techY = qrY + 14;
+    doc.fillColor("#444").font("Helvetica-Oblique").fontSize(7).text("[Verified by Lab Tech]", techX, techY, {
+      width: 110,
+      lineBreak: false
+    });
+    doc.fillColor("#000").font("Helvetica-Bold").fontSize(8).text("Medical Lab Tech", techX, techY + 12, {
+      width: 110,
+      lineBreak: false
+    });
+    doc.font("Helvetica").fontSize(7).fillColor("#666").text("(DMLT, BMLT)", techX, techY + 22, {
+      width: 110,
+      lineBreak: false
+    });
+    leftBottom = Math.max(leftBottom, techY + 34);
+  }
+
   const sigX = 360;
   let sigY = qrY;
   for (const field of sortedEnabled(footer.fields, "right")) {
@@ -682,6 +972,10 @@ const stampPageChrome = (doc: PDFKit.PDFDocument, ctx: ReportContext, pageIndex:
     doc.fontSize(6).text("H-High   L- Low", PAGE.left, PAGE.footerY + 12);
   }
 
+  if (ctx.branding.phone) {
+    doc.fontSize(6).text(`Helpline: ${ctx.branding.phone}`, 220, PAGE.footerY + 12, { width: 220 });
+  }
+
   if (isFieldEnabled(footer.fields, "disclaimer")) {
     const disclaimer = (ctx.branding.reportDisclaimer || defaultBranding().reportDisclaimer).trim();
     if (disclaimer) {
@@ -746,6 +1040,10 @@ export const nablPdfEngine = {
       isFieldEnabled(layout.header.fields, "logo") && branding.logoUrl
         ? await fetchImageBuffer(branding.logoUrl)
         : null;
+    const secondaryLogoPng =
+      isFieldEnabled(layout.header.fields, "secondaryLogo") && branding.secondaryLogoUrl
+        ? await fetchImageBuffer(branding.secondaryLogoUrl)
+        : null;
     const signaturePng = signatureUrl ? await fetchImageBuffer(signatureUrl) : null;
 
     const ctx: ReportContext = {
@@ -758,6 +1056,7 @@ export const nablPdfEngine = {
       pathologistName: pathName,
       barcodePng,
       logoPng,
+      secondaryLogoPng,
       detailed
     };
 
@@ -799,14 +1098,25 @@ export const nablPdfEngine = {
 
       for (const [dept, rows] of byDept) {
         ensureContentSpace(doc, 28, ctx);
-        leftText(doc, dept.toUpperCase(), {
-          font: "Helvetica-Bold",
-          fontSize: 11,
-          color: "#0b5cab",
-          underline: true
-        });
-        resetFlow(doc);
-        doc.fillColor("#000").moveDown(0.3);
+        if (ctx.layout.table.showDepartmentHeaders) {
+          const bannerY = doc.y;
+          doc.rect(PAGE.left, bannerY, PAGE.width, 16).fill("#f1f5f9");
+          doc.fillColor("#0f172a").font("Helvetica-Bold").fontSize(9).text(dept.toUpperCase(), PAGE.left + 8, bannerY + 4, {
+            width: PAGE.width - 16,
+            lineBreak: false
+          });
+          doc.y = bannerY + 20;
+          doc.fillColor("#000");
+        } else {
+          leftText(doc, dept.toUpperCase(), {
+            font: "Helvetica-Bold",
+            fontSize: 11,
+            color: "#0b5cab",
+            underline: true
+          });
+          resetFlow(doc);
+          doc.fillColor("#000").moveDown(0.3);
+        }
         for (const result of rows) {
           drawTestBlock(doc, result, ctx);
         }

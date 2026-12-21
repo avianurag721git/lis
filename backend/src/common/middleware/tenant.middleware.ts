@@ -62,8 +62,15 @@ export const tenantContext = (req: Request, _res: Response, next: NextFunction):
       let tenantId: string | undefined;
 
       const headerTenant = req.header("x-tenant-id")?.trim();
+      const bodyTenant =
+        req.body && typeof req.body === "object" && typeof (req.body as { tenantId?: unknown }).tenantId === "string"
+          ? ((req.body as { tenantId: string }).tenantId.trim() || undefined)
+          : undefined;
+
       if (headerTenant) {
         tenantId = headerTenant;
+      } else if (bodyTenant) {
+        tenantId = bodyTenant;
       } else {
         const host = req.get("host") ?? "";
         const fromHost = await resolveTenantFromHost(host);
@@ -87,13 +94,14 @@ export const tenantContext = (req: Request, _res: Response, next: NextFunction):
       }
 
       if (tenantId) {
-        req.tenantId = tenantId;
-        setActiveTenantId(tenantId);
-
         const tenantRow = await saasTenantRepository.findById(tenantId);
+        const effectiveTenantId = tenantRow?.id ?? tenantId;
+        req.tenantId = effectiveTenantId;
+        setActiveTenantId(effectiveTenantId);
+
         if (tenantRow?.subscriptionStatus === "SUSPENDED" || tenantRow?.subscriptionStatus === "CANCELED") {
           const isPublicOnboard =
-            req.path.startsWith("/saas-admin/onboard") || req.path.startsWith("/tenants");
+            req.path.startsWith("/saas-admin") || req.path.startsWith("/tenants") || req.path.startsWith("/auth");
           if (!isPublicOnboard) {
             next(
               new AppError(
@@ -105,7 +113,7 @@ export const tenantContext = (req: Request, _res: Response, next: NextFunction):
             return;
           }
         }
-        runWithTenant(tenantId, () => next());
+        runWithTenant(effectiveTenantId, () => next());
         return;
       }
 

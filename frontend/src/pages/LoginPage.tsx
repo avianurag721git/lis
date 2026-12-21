@@ -10,6 +10,9 @@ import { PublicTenantBranding, resolveSubdomain } from "../modules/tenant/tenant
 import { ThemeModeSelect } from "../components/ThemeToggle";
 import { ButtonSpinner } from "../components/ButtonSpinner";
 import { resolveHomePath } from "../modules/auth/homePath";
+import { normalizeRole } from "../modules/auth/permissions";
+import { tenantService } from "../modules/tenant/tenant.service";
+import { tokenService } from "../modules/auth/token.service";
 
 type TenantOption = {
   id: string;
@@ -61,9 +64,12 @@ export const LoginPage = (): JSX.Element => {
         const options = await fetchLoginTenantsWithRetry();
         if (cancelled) return;
         setTenantOptions(options);
-        const firstTenant = options.at(0);
-        if (!tenantId && firstTenant) {
-          setTenantIdInput(firstTenant.id);
+        const savedTenant = tenantService.getTenantId();
+        const initialTenant = (savedTenant && options.some((o) => o.id === savedTenant))
+          ? savedTenant
+          : options.at(0)?.id;
+        if (!tenantId && initialTenant) {
+          setTenantIdInput(initialTenant);
         }
       } catch (err) {
         if (cancelled) return;
@@ -119,10 +125,18 @@ export const LoginPage = (): JSX.Element => {
     setError("");
     setSubmitting(true);
     try {
-      const { tokenService } = await import("../modules/auth/token.service");
       tokenService.clear();
       setTenantId(tenantId);
       const session = await login({ email, password });
+      if (session?.tenantId && session.tenantId !== tenantId) {
+        setTenantId(session.tenantId);
+        tenantService.setTenantId(session.tenantId);
+      }
+      // SUPER_ADMIN belongs to the platform portal — redirect them there.
+      if (normalizeRole(session.role) === "SUPER_ADMIN") {
+        navigate("/superadmin", { replace: true });
+        return;
+      }
       navigate(resolveHomePath(session), { replace: true });
     } catch (err) {
       if (axios.isAxiosError(err)) {

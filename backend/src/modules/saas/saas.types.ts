@@ -40,6 +40,9 @@ export type FeatureMap = Record<FeatureKey, boolean>;
 
 export type TenantBranding = {
   logoUrl: string | null;
+  secondaryLogoUrl: string | null;
+  tagline: string;
+  medicalDirector: string;
   primaryColor: string;
   secondaryColor: string;
   labHeaderAddress: string;
@@ -134,6 +137,9 @@ export const normalizePlan = (plan: string): SubscriptionPlan => {
 
 export const defaultBranding = (): TenantBranding => ({
   logoUrl: null,
+  secondaryLogoUrl: null,
+  tagline: "Accurate | Caring | Instant",
+  medicalDirector: "Medical Director, Laboratory",
   primaryColor: "#0b5cab",
   secondaryColor: "#b91c1c",
   labHeaderAddress: "",

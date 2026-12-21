@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronUp, FileText, Plus, Search } from "lucide-react";
 import { CatalogTest, ordersApi } from "../orders/orders.service";
@@ -84,13 +85,16 @@ export const CashierBillingDesk = (): JSX.Element => {
   const [tests, setTests] = useState<CatalogTest[]>([]);
   const [walkInOpen, setWalkInOpen] = useState(false);
 
+  const [searchParams] = useSearchParams();
+  const urlOrderId = searchParams.get("orderId");
+
   const [patientName, setPatientName] = useState("");
   const [patientPhone, setPatientPhone] = useState("");
   const [cart, setCart] = useState<Array<{ testId: string; name: string; priceMinor: number }>>([]);
   const [deskMode, setDeskMode] = useState<DeskMode>("collect");
   const [invoiceSearch, setInvoiceSearch] = useState("");
   const [invoiceStatusFilter, setInvoiceStatusFilter] = useState("");
-  const [historyOrderId, setHistoryOrderId] = useState("");
+  const [historyOrderId, setHistoryOrderId] = useState(() => urlOrderId ?? "");
   const [settledReceipt, setSettledReceipt] = useState<SettledReceipt | null>(null);
 
   const { data: queue = [], isLoading } = useQuery({
@@ -124,6 +128,19 @@ export const CashierBillingDesk = (): JSX.Element => {
       setSelectedId(queue[0].orderId);
     }
   }, [queue, selectedId, walkInOpen]);
+
+  useEffect(() => {
+    if (!urlOrderId) return;
+    const match = queue.find((o) => o.orderId === urlOrderId);
+    if (match) {
+      setSelectedId(match.orderId);
+      setWalkInOpen(false);
+      setDeskMode("collect");
+    } else {
+      setHistoryOrderId(urlOrderId);
+      setDeskMode("history");
+    }
+  }, [urlOrderId, queue]);
 
   useEffect(() => {
     if (queue.length === 0) setWalkInOpen(true);
@@ -510,6 +527,14 @@ export const CashierBillingDesk = (): JSX.Element => {
             >
               Open in View bills
             </button>
+            <a
+              href={`/verify/${settledReceipt.orderId}`}
+              target="_blank"
+              rel="noreferrer"
+              className="btn btn-secondary btn-sm inline-flex items-center gap-1"
+            >
+              Smart Report & QR
+            </a>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSettledReceipt(null)}>
               Dismiss
             </button>

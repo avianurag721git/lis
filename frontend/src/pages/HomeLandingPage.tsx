@@ -13,6 +13,10 @@ export const HomeLandingPage = (): JSX.Element | null => {
 
   const home = resolveHomePath(user);
 
+  if (home === "/saas-admin") {
+    return <Navigate to="/saas-admin" replace />;
+  }
+
   if (home === "/") {
     return <DashboardPage />;
   }

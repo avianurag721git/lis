@@ -1,11 +1,15 @@
 import type { ReportLayoutConfig } from "./reportLayout.types";
 import { defaultReportLayout, parseReportLayout } from "./reportLayout.types";
+import { env } from "../../utils/env";
 
 export type { ReportLayoutConfig } from "./reportLayout.types";
 export { defaultReportLayout, parseReportLayout } from "./reportLayout.types";
 
 export type TenantBranding = {
   logoUrl: string | null;
+  secondaryLogoUrl: string | null;
+  tagline: string;
+  medicalDirector: string;
   primaryColor: string;
   secondaryColor: string;
   labHeaderAddress: string;
@@ -85,6 +89,9 @@ export type PublicTenantBranding = {
 
 export const defaultBranding = (): TenantBranding => ({
   logoUrl: null,
+  secondaryLogoUrl: null,
+  tagline: "Accurate | Caring | Instant",
+  medicalDirector: "Medical Director, Laboratory",
   primaryColor: "#0b5cab",
   secondaryColor: "#b91c1c",
   labHeaderAddress: "",
@@ -116,10 +123,18 @@ export const applyBrandingCssVars = (branding: TenantBranding): void => {
 };
 
 export const resolveSubdomain = (): string | null => {
-  const host = window.location.hostname.toLowerCase();
-  const parts = host.split(".");
-  if (parts.length >= 3 && parts[0] !== "www" && parts[0] !== "api") {
-    return parts[0] ?? null;
+  // Without a root domain, hosts like `app.pages.dev` / `app.onrender.com` would be misread as tenants.
+  const root = env.saasRootDomain;
+  if (!root) {
+    return null;
   }
-  return null;
+  const host = window.location.hostname.toLowerCase();
+  if (!host.endsWith(`.${root}`)) {
+    return null;
+  }
+  const sub = host.slice(0, -(root.length + 1));
+  if (!sub || sub.includes(".") || sub === "www" || sub === "api") {
+    return null;
+  }
+  return sub;
 };

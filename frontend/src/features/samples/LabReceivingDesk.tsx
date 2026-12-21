@@ -1,4 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { ArrowRight, FlaskConical } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { io, Socket } from "socket.io-client";
 import { labAudio } from "../../lib/audio";
@@ -22,6 +24,7 @@ const actionLabel = (action: string): string => {
 };
 
 export const LabReceivingDesk = (): JSX.Element => {
+  const navigate = useNavigate();
   const { tenantId } = useTenant();
   const qc = useQueryClient();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -164,7 +167,22 @@ export const LabReceivingDesk = (): JSX.Element => {
             {rejectMode ? "Reject sample" : "Rapid scan"}
           </button>
         </form>
-        {flash ? <p className={flash.ok ? "status-ok" : "status-error"}>{flash.text}</p> : null}
+        {flash ? (
+          <div className={`${flash.ok ? "status-ok" : "status-error"} flex items-center justify-between gap-3 mt-3`}>
+            <span>{flash.text}</span>
+            {flash.ok && activeOrderId ? (
+              <button
+                type="button"
+                onClick={() => navigate(`/lab-results?orderId=${activeOrderId}`)}
+                className="btn btn-sm btn-primary inline-flex items-center gap-1.5 ml-auto text-xs py-1 px-3 shadow-sm"
+              >
+                <FlaskConical size={13} />
+                <span>Enter Results in Grid</span>
+                <ArrowRight size={13} />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       <div className="card">
@@ -177,6 +195,7 @@ export const LabReceivingDesk = (): JSX.Element => {
                 <th>Tube</th>
                 <th>Status</th>
                 <th>Updated</th>
+                <th className="text-right">Action</th>
               </tr>
             </thead>
             <tbody>
@@ -190,6 +209,19 @@ export const LabReceivingDesk = (): JSX.Element => {
                   </td>
                   <td>{s.status}</td>
                   <td>{new Date(s.updatedAt).toLocaleString()}</td>
+                  <td className="text-right">
+                    {s.orderId ? (
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/lab-results?orderId=${s.orderId}`)}
+                        className="btn btn-sm btn-secondary text-xs inline-flex items-center gap-1 py-0.5 px-2"
+                        title="Open in Result Entry Grid"
+                      >
+                        <FlaskConical size={11} />
+                        <span>Results</span>
+                      </button>
+                    ) : null}
+                  </td>
                 </tr>
               ))}
             </tbody>

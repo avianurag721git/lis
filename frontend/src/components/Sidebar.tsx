@@ -4,7 +4,12 @@ import { NavLink, useLocation } from "react-router-dom";
 import { useAuth } from "../modules/auth/auth.context";
 import { cn } from "../lib/utils";
 import { TenantBranchSwitcher } from "./sidebar/TenantBranchSwitcher";
-import { SIDEBAR_NAV_GROUPS, type SidebarBadgeKey, type SidebarNavItem } from "./sidebar/sidebarNav.config";
+import {
+  SIDEBAR_NAV_GROUPS,
+  SUPER_ADMIN_NAV_GROUPS,
+  type SidebarBadgeKey,
+  type SidebarNavItem
+} from "./sidebar/sidebarNav.config";
 import { useSidebarBadges } from "./sidebar/useSidebarBadges";
 
 const EXPANDED_STORAGE_KEY = "diaglab_sidebar_groups";
@@ -24,10 +29,16 @@ const isItemActive = (item: SidebarNavItem, pathname: string, search: string): b
   return paths.some((p) => {
     const parsed = parsePath(p);
     if (parsed.search) {
-      return pathname === parsed.pathname && search === parsed.search;
+      if (pathname !== parsed.pathname) return false;
+      const currentParams = new URLSearchParams(search);
+      const targetParams = new URLSearchParams(parsed.search);
+      for (const [key, val] of targetParams.entries()) {
+        if (currentParams.get(key) !== val) return false;
+      }
+      return true;
     }
     if (item.end || p === "/") {
-      return pathname === parsed.pathname;
+      return pathname === parsed.pathname && (!search || search === "?");
     }
     return pathname === parsed.pathname || pathname.startsWith(`${parsed.pathname}/`);
   });
@@ -65,6 +76,7 @@ export const Sidebar = ({ onOpenCommand, onNavigate }: Props): JSX.Element => {
   const location = useLocation();
   const badges = useSidebarBadges();
   const isSuperAdmin = user?.role === "SUPER_ADMIN";
+  const navGroups = isSuperAdmin ? SUPER_ADMIN_NAV_GROUPS : SIDEBAR_NAV_GROUPS;
 
   const canSeeItem = useCallback(
     (item: SidebarNavItem): boolean => {
@@ -83,7 +95,7 @@ export const Sidebar = ({ onOpenCommand, onNavigate }: Props): JSX.Element => {
     } catch {
       /* ignore */
     }
-    return Object.fromEntries(SIDEBAR_NAV_GROUPS.map((g) => [g.id, g.defaultOpen !== false]));
+    return Object.fromEntries(navGroups.map((g) => [g.id, g.defaultOpen !== false]));
   });
 
   useEffect(() => {
@@ -96,11 +108,13 @@ export const Sidebar = ({ onOpenCommand, onNavigate }: Props): JSX.Element => {
 
   const visibleGroups = useMemo(
     () =>
-      SIDEBAR_NAV_GROUPS.map((group) => ({
-        ...group,
-        items: group.items.filter((item) => canSeeItem(item))
-      })).filter((group) => group.items.length > 0),
-    [canSeeItem]
+      navGroups
+        .map((group) => ({
+          ...group,
+          items: group.items.filter((item) => canSeeItem(item))
+        }))
+        .filter((group) => group.items.length > 0),
+    [canSeeItem, navGroups]
   );
 
   // Auto-expand group containing active route
@@ -167,13 +181,15 @@ export const Sidebar = ({ onOpenCommand, onNavigate }: Props): JSX.Element => {
                           to={search ? { pathname, search } : pathname}
                           {...(item.end !== undefined ? { end: item.end } : {})}
                           onClick={() => onNavigate?.()}
-                          className={cn(
-                            "sidebar-nav-link group flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-all",
-                            "border-l-2 border-transparent text-slate-600 dark:text-slate-400",
-                            "hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800/70 dark:hover:text-slate-100",
-                            active &&
-                              "sidebar-nav-link--active border-cyan-500 bg-gradient-to-r from-cyan-500/10 to-transparent text-cyan-700 dark:text-cyan-300"
-                          )}
+                          className={() =>
+                            cn(
+                              "sidebar-nav-link group flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-all",
+                              "border-l-2 border-transparent text-slate-600 dark:text-slate-400",
+                              "hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800/70 dark:hover:text-slate-100",
+                              active &&
+                                "sidebar-nav-link--active active border-cyan-500 bg-gradient-to-r from-cyan-500/10 to-transparent text-cyan-700 dark:text-cyan-300"
+                            )
+                          }
                         >
                           <Icon
                             size={16}
@@ -204,7 +220,7 @@ export const Sidebar = ({ onOpenCommand, onNavigate }: Props): JSX.Element => {
           aria-label="Open search"
         >
           <Search size={14} className="sidebar-search-btn__icon" aria-hidden />
-          <span className="sidebar-search-btn__text">Search orders, patients, samples…</span>
+          <span className="sidebar-search-btn__text">Search subscribers, logs, users…</span>
           <kbd>⌘K</kbd>
         </button>
       </div>

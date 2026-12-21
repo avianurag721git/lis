@@ -1,4 +1,6 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { ExternalLink } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { io, Socket } from "socket.io-client";
 import { CheckCheck, FileText, Filter, RotateCcw, TriangleAlert } from "lucide-react";
@@ -14,9 +16,13 @@ const formatValue = (e: PathologistQueueItem["entries"][number]): string => {
 };
 
 export const PathologistReviewQueue = (): JSX.Element => {
+  const [searchParams] = useSearchParams();
+  const urlLabResultId = searchParams.get("labResultId");
+
   const { tenantId } = useTenant();
   const qc = useQueryClient();
   const [selectedId, setSelectedId] = useState("");
+  const [lastVerifiedOrderId, setLastVerifiedOrderId] = useState<string>("");
   const [deptFilter, setDeptFilter] = useState("");
   const [criticalOnly, setCriticalOnly] = useState(false);
   const [deltaOnly, setDeltaOnly] = useState(false);
@@ -61,11 +67,15 @@ export const PathologistReviewQueue = (): JSX.Element => {
   }, [queue, deptFilter, criticalOnly, deltaOnly]);
 
   useEffect(() => {
+    if (urlLabResultId && filtered.some((f) => f.labResultId === urlLabResultId)) {
+      setSelectedId(urlLabResultId);
+      return;
+    }
     if (!selectedId && filtered[0]) setSelectedId(filtered[0].labResultId);
     if (selectedId && !filtered.some((f) => f.labResultId === selectedId)) {
       setSelectedId(filtered[0]?.labResultId ?? "");
     }
-  }, [filtered, selectedId]);
+  }, [filtered, selectedId, urlLabResultId]);
 
   const selected = useMemo(
     () => filtered.find((r) => r.labResultId === selectedId) ?? filtered[0] ?? null,
@@ -108,6 +118,9 @@ export const PathologistReviewQueue = (): JSX.Element => {
       }),
     onSuccess: async (data) => {
       setMsg(`Verified ${data.verified.testName}. Report generated & patient notified.`);
+      if (selected?.orderId) {
+        setLastVerifiedOrderId(selected.orderId);
+      }
       setSelectedId("");
       await qc.invalidateQueries({ queryKey: ["pathologist-queue"] });
     },
@@ -219,7 +232,22 @@ export const PathologistReviewQueue = (): JSX.Element => {
         </button>
       </form>
 
-      {msg ? <p className="text-muted">{msg}</p> : null}
+      {msg ? (
+        <div className="flex items-center justify-between gap-3 p-3 rounded-lg bg-primary/10 border border-primary/20 text-xs font-medium text-foreground mb-4">
+          <span>{msg}</span>
+          {lastVerifiedOrderId ? (
+            <a
+              href={`/verify/${lastVerifiedOrderId}`}
+              target="_blank"
+              rel="noreferrer"
+              className="btn btn-sm btn-primary inline-flex items-center gap-1.5 ml-auto text-xs py-1 px-3 shadow-sm"
+            >
+              <ExternalLink size={13} />
+              <span>View Verified Report & QR</span>
+            </a>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="card" style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "end" }}>
         <label className="form-label">

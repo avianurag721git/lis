@@ -26,6 +26,9 @@ const parseBranding = (raw: unknown, config: Record<string, unknown>): TenantBra
   const logoFromConfig = typeof config.logoUrl === "string" ? config.logoUrl : null;
   return {
     logoUrl: typeof b.logoUrl === "string" ? b.logoUrl : logoFromConfig,
+    secondaryLogoUrl: typeof b.secondaryLogoUrl === "string" ? b.secondaryLogoUrl : null,
+    tagline: typeof b.tagline === "string" ? b.tagline : defaults.tagline,
+    medicalDirector: typeof b.medicalDirector === "string" ? b.medicalDirector : defaults.medicalDirector,
     primaryColor: typeof b.primaryColor === "string" ? b.primaryColor : defaults.primaryColor,
     secondaryColor: typeof b.secondaryColor === "string" ? b.secondaryColor : defaults.secondaryColor,
     labHeaderAddress: typeof b.labHeaderAddress === "string" ? b.labHeaderAddress : defaults.labHeaderAddress,
@@ -207,7 +210,10 @@ export const saasTenantRepository = {
       return null;
     }
     try {
-      const result = await db.query(`SELECT ${selectCols} FROM saas_tenants WHERE id = $1`, [tenantId]);
+      const result = await db.query(
+        `SELECT ${selectCols} FROM saas_tenants WHERE id = $1 OR LOWER(subdomain) = LOWER($1)`,
+        [tenantId]
+      );
       return result.rows[0] ? mapRow(result.rows[0]) : null;
     } catch (err) {
       logger.warn({ err, tenantId }, "saas_tenants lookup failed");
@@ -365,9 +371,16 @@ export const saasTenantRepository = {
       /* keep */
     }
 
+    const effectiveName = (patch.name?.trim() || patch.brandingName?.trim() || existing.name).trim();
+    const effectiveBrandingName = (
+      patch.brandingName?.trim() ||
+      patch.name?.trim() ||
+      existing.configuration.brandingName
+    ).trim();
+
     const configuration = normalizeConfiguration(
       {
-        brandingName: patch.brandingName ?? existing.configuration.brandingName,
+        brandingName: effectiveBrandingName,
         logoUrl: branding.logoUrl,
         reportTemplate: patch.reportTemplate ?? existing.configuration.reportTemplate,
         finance
@@ -382,7 +395,7 @@ export const saasTenantRepository = {
        SET configuration = $2::jsonb,
            branding = $3::jsonb,
            settings = $4::jsonb,
-           name = COALESCE(NULLIF($5, ''), name),
+           name = $5,
            updated_at = NOW()
        WHERE id = $1`,
       [
@@ -390,7 +403,7 @@ export const saasTenantRepository = {
         JSON.stringify(configuration),
         JSON.stringify(branding),
         JSON.stringify(settings),
-        patch.name?.trim() ?? ""
+        effectiveName
       ]
     );
     return this.findById(tenantId);

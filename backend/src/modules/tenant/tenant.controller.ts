@@ -69,9 +69,12 @@ export const updateTenantConfig = async (req: Request, res: Response, next: Next
           ? body.logoUrl
           : undefined;
 
+    const effectiveName = body.name?.trim() || body.brandingName?.trim();
+    const effectiveBrandingName = body.brandingName?.trim() || body.name?.trim();
+
     const updated = await saasTenantRepository.updateConfiguration(req.tenantId, {
-      ...(body.name ? { name: body.name } : {}),
-      ...(body.brandingName ? { brandingName: body.brandingName } : {}),
+      ...(effectiveName ? { name: effectiveName } : {}),
+      ...(effectiveBrandingName ? { brandingName: effectiveBrandingName } : {}),
       ...(logoUrl !== undefined ? { logoUrl } : {}),
       ...(body.reportTemplate ? { reportTemplate: body.reportTemplate } : {}),
       ...(body.branding
@@ -79,6 +82,13 @@ export const updateTenantConfig = async (req: Request, res: Response, next: Next
             branding: {
               ...(typeof body.branding.logoUrl === "string" || body.branding.logoUrl === null
                 ? { logoUrl: body.branding.logoUrl === "" ? null : (body.branding.logoUrl as string | null) }
+                : {}),
+              ...(typeof body.branding.secondaryLogoUrl === "string" || body.branding.secondaryLogoUrl === null
+                ? { secondaryLogoUrl: body.branding.secondaryLogoUrl === "" ? null : (body.branding.secondaryLogoUrl as string | null) }
+                : {}),
+              ...(typeof body.branding.tagline === "string" ? { tagline: body.branding.tagline } : {}),
+              ...(typeof body.branding.medicalDirector === "string"
+                ? { medicalDirector: body.branding.medicalDirector }
                 : {}),
               ...(typeof body.branding.primaryColor === "string"
                 ? { primaryColor: body.branding.primaryColor }

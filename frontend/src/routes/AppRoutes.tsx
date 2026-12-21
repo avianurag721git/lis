@@ -1,14 +1,16 @@
 import { Navigate, Route, Routes } from "react-router-dom";
 import { MainLayout } from "../layouts/MainLayout";
+import { SuperAdminLayout } from "../layouts/SuperAdminLayout";
 import { AccountPage } from "../pages/AccountPage";
 import { AuditLogsPage } from "../pages/AuditLogsPage";
 import { HomeLandingPage } from "../pages/HomeLandingPage";
 import { LoginPage } from "../pages/LoginPage";
+import { SuperAdminLoginPage } from "../pages/SuperAdminLoginPage";
 import { OperationsPage } from "../pages/OperationsPage";
 import { CatalogPage } from "../pages/CatalogPage";
 import { TenantSettingsPage } from "../pages/TenantSettingsPage";
 import { RolePermissionsPage } from "../pages/RolePermissionsPage";
-import { ProtectedRoute, PermissionRoute, SuperAdminRoute } from "./ProtectedRoute";
+import { ProtectedRoute, PermissionRoute, SuperAdminRoute, PlatformAdminRoute } from "./ProtectedRoute";
 import { PatientsPage } from "../pages/PatientsPage";
 import { OrderBookingPage } from "../pages/OrderBookingPage";
 import { PhlebotomyPage } from "../pages/PhlebotomyPage";
@@ -35,6 +37,7 @@ export const AppRoutes = (props: { onOpenCommand?: () => void }): JSX.Element =>
 
   return (
     <Routes>
+      {/* ─── Public routes ─────────────────────────────────────────── */}
       <Route path="/login" element={<LoginPage />} />
       <Route path="/signup" element={<SignupPage />} />
       <Route path="/verify/:orderId" element={<PublicVerifyPage />} />
@@ -42,10 +45,22 @@ export const AppRoutes = (props: { onOpenCommand?: () => void }): JSX.Element =>
       <Route path="/byod-kiosk" element={<BYODKioskPage />} />
       <Route path="/r/:token" element={<SmartReportPage />} />
       <Route path="/report-view/:passcode" element={<ReportViewPage />} />
+
+      {/* ─── Super Admin portal login ──────────────────── */}
+      <Route path="/superadmin/login" element={<SuperAdminLoginPage />} />
+
+      {/* ─── Authenticated app (Platform Admin + Lab Staff) ─────────────── */}
       <Route element={<ProtectedRoute />}>
         <Route element={layout}>
           <Route path="/" element={<HomeLandingPage />} />
+
+          {/* Platform Console — SUPER_ADMIN only */}
+          <Route element={<SuperAdminRoute />}>
+            <Route path="/superadmin" element={<SaasAdminPage />} />
+            <Route path="/saas-admin" element={<Navigate to="/superadmin" replace />} />
+          </Route>
           <Route element={<PermissionRoute requiredPermission="ANALYTICS_VIEW" />}>
+            <Route path="/analytics" element={<Navigate to="/analytics/referrals" replace />} />
             <Route path="/analytics/referrals" element={<ReferralAnalyticsPage />} />
           </Route>
           <Route element={<PermissionRoute requiredPermission="SETTINGS_MANAGE" />}>
@@ -87,9 +102,6 @@ export const AppRoutes = (props: { onOpenCommand?: () => void }): JSX.Element =>
           </Route>
           <Route element={<PermissionRoute requiredPermission="QC_MANAGE" />}>
             <Route path="/instruments" element={<MachineInterfacingPage />} />
-          </Route>
-          <Route element={<SuperAdminRoute />}>
-            <Route path="/saas-admin" element={<SaasAdminPage />} />
           </Route>
           <Route path="/account" element={<AccountPage />} />
         </Route>

@@ -18,6 +18,7 @@ import {
 import { tenantRepository } from "../tenant/tenant.repository";
 import { tenantService } from "../tenant/tenant.service";
 import { runQaDatabaseSeed } from "../../database/qaSeed";
+import { seedQaCatalog } from "../../database/qaCatalog.seed";
 
 export type SaasOverview = {
   totalTenants: number;
@@ -25,6 +26,10 @@ export type SaasOverview = {
   mrrUsd: number;
   totalActiveUsers: number;
   totalSampleVolumeMonth: number;
+  totalPatients: number;
+  totalOrders: number;
+  totalTests: number;
+  planBreakdown: Record<SubscriptionPlan, number>;
 };
 
 export type TenantAdminRow = {
@@ -35,10 +40,94 @@ export type TenantAdminRow = {
   plan: SubscriptionPlan;
   subscriptionStatus: SubscriptionStatus;
   activeUsers: number;
+  maxUsers: number;
+  maxBranches: number;
   sampleVolumeMonth: number;
   mrrUsd: number;
   enabledModules: string[];
+  featureFlags: Record<string, boolean>;
   createdAt: string;
+};
+
+export type GlobalUserRow = {
+  id: string;
+  tenantId: string;
+  tenantName: string;
+  email: string;
+  name: string;
+  role: string;
+  createdAt: string;
+};
+
+export type SubscriptionRow = {
+  id: string;
+  tenantId: string;
+  tenantName: string;
+  plan: string;
+  status: string;
+  currentPeriodStart: string;
+  currentPeriodEnd: string;
+  cancelAtPeriodEnd: boolean;
+  createdAt: string;
+};
+
+
+export type TenantDetailsData = {
+  tenant: TenantAdminRow & {
+    branding?: unknown;
+    finance?: unknown;
+    totalTestsConfigured: number;
+  };
+  subscription: {
+    id: string;
+    plan: string;
+    status: string;
+    currentPeriodStart: string;
+    currentPeriodEnd: string;
+    cancelAtPeriodEnd: boolean;
+  } | null;
+  users: Array<{
+    id: string;
+    email: string;
+    name: string;
+    role: string;
+    createdAt: string;
+  }>;
+  patients: Array<{
+    id: string;
+    mrn: string;
+    name: string;
+    phone: string | null;
+    gender: string | null;
+    dob: string | null;
+    createdAt: string;
+  }>;
+  orders: Array<{
+    id: string;
+    orderNumber: string;
+    patientName: string;
+    status: string;
+    priority: string;
+    totalAmount: number;
+    paymentStatus: string;
+    createdAt: string;
+  }>;
+  financials: {
+    totalInvoiced: number;
+    totalCollected: number;
+    totalPending: number;
+    invoiceCount: number;
+  };
+};
+
+export type SystemHealthData = {
+  status: "healthy" | "warning" | "degraded";
+  database: string;
+  uptimeSeconds: number;
+  totalOrders: number;
+  totalPatients: number;
+  totalSamples: number;
+  totalTests: number;
 };
 
 const planPrice = (plan: SubscriptionPlan): number => PLAN_MRR_USD[plan] ?? 0;
@@ -81,16 +170,46 @@ export const saasAdminService = {
 
     let mrrUsd = 0;
     let activeTenants = 0;
-    let totalActiveUsers = 0;
-    let totalSampleVolumeMonth = 0;
+    const planBreakdown: Record<SubscriptionPlan, number> = {
+      STARTER: 0,
+      PRO: 0,
+      ENTERPRISE: 0
+    };
 
     for (const t of tenants) {
       if (t.subscriptionStatus === "ACTIVE" || t.subscriptionStatus === "TRIALING") {
         activeTenants += 1;
         mrrUsd += planPrice(t.plan);
       }
-      totalActiveUsers += await countActiveUsers(t.id);
-      totalSampleVolumeMonth += await countSampleVolume(t.id);
+      if (t.plan in planBreakdown) {
+        planBreakdown[t.plan] += 1;
+      }
+    }
+
+    const [userCounts, sampleCounts] = await Promise.all([
+      Promise.all(tenants.map((t) => countActiveUsers(t.id))),
+      Promise.all(tenants.map((t) => countSampleVolume(t.id)))
+    ]);
+    const totalActiveUsers = userCounts.reduce((sum, n) => sum + n, 0);
+    const totalSampleVolumeMonth = sampleCounts.reduce((sum, n) => sum + n, 0);
+
+    let totalPatients = 0;
+    let totalOrders = 0;
+    let totalTests = 0;
+
+    if (env.databaseUrl) {
+      try {
+        const [pRes, oRes, tRes] = await Promise.all([
+          db.query(`SELECT COUNT(*)::int as c FROM patients`),
+          db.query(`SELECT COUNT(*)::int as c FROM order_bookings`),
+          db.query(`SELECT COUNT(*)::int as c FROM tests`)
+        ]);
+        totalPatients = pRes.rows[0]?.c ?? 0;
+        totalOrders = oRes.rows[0]?.c ?? 0;
+        totalTests = tRes.rows[0]?.c ?? 0;
+      } catch (err) {
+        logger.warn({ err }, "Global counts query failed");
+      }
     }
 
     return {
@@ -98,29 +217,126 @@ export const saasAdminService = {
       activeTenants,
       mrrUsd,
       totalActiveUsers,
-      totalSampleVolumeMonth
+      totalSampleVolumeMonth,
+      totalPatients,
+      totalOrders,
+      totalTests,
+      planBreakdown
     };
   },
 
   async listTenants(): Promise<TenantAdminRow[]> {
     const rows = await saasTenantRepository.listAll();
-    const result: TenantAdminRow[] = [];
-    for (const t of rows) {
-      result.push({
-        id: t.id,
-        name: t.name,
-        subdomain: t.subdomain,
-        customDomain: t.customDomain,
-        plan: t.plan,
-        subscriptionStatus: t.subscriptionStatus,
-        activeUsers: await countActiveUsers(t.id),
-        sampleVolumeMonth: await countSampleVolume(t.id),
-        mrrUsd: planPrice(t.plan),
-        enabledModules: t.settings.enabledModules,
-        createdAt: new Date().toISOString()
-      });
+    return Promise.all(
+      rows.map(async (t) => {
+        const [activeUsers, sampleVolumeMonth] = await Promise.all([
+          countActiveUsers(t.id),
+          countSampleVolume(t.id)
+        ]);
+        return {
+          id: t.id,
+          name: t.name,
+          subdomain: t.subdomain,
+          customDomain: t.customDomain,
+          plan: t.plan,
+          subscriptionStatus: t.subscriptionStatus,
+          activeUsers,
+          maxUsers: t.settings.maxUsers ?? 10,
+          maxBranches: t.settings.maxBranches ?? 1,
+          sampleVolumeMonth,
+          mrrUsd: planPrice(t.plan),
+          enabledModules: t.settings.enabledModules,
+          featureFlags: t.featureFlags,
+          createdAt: new Date().toISOString()
+        };
+      })
+    );
+  },
+
+  async listAllUsers(): Promise<GlobalUserRow[]> {
+    if (!env.databaseUrl) return [];
+    try {
+      const res = await db.query(`
+        SELECT u.id, u.tenant_id, COALESCE(t.name, u.tenant_id) as tenant_name, u.email, u.name, u.role, u.created_at
+        FROM auth_users u
+        LEFT JOIN saas_tenants t ON t.id = u.tenant_id
+        ORDER BY u.created_at DESC;
+      `);
+      return res.rows.map((r) => ({
+        id: r.id,
+        tenantId: r.tenant_id,
+        tenantName: r.tenant_name,
+        email: r.email,
+        name: r.name,
+        role: r.role,
+        createdAt: r.created_at
+      }));
+    } catch (err) {
+      logger.warn({ err }, "Failed to list global users");
+      return [];
     }
-    return result;
+  },
+
+  async listSubscriptions(): Promise<SubscriptionRow[]> {
+    if (!env.databaseUrl) return [];
+    try {
+      const res = await db.query(`
+        SELECT s.id, s.tenant_id, COALESCE(t.name, s.tenant_id) as tenant_name, s.plan, s.status,
+               s.current_period_start, s.current_period_end, s.cancel_at_period_end, s.created_at
+        FROM subscriptions s
+        LEFT JOIN saas_tenants t ON t.id = s.tenant_id
+        ORDER BY s.created_at DESC;
+      `);
+      return res.rows.map((r) => ({
+        id: r.id,
+        tenantId: r.tenant_id,
+        tenantName: r.tenant_name,
+        plan: r.plan,
+        status: r.status,
+        currentPeriodStart: r.current_period_start,
+        currentPeriodEnd: r.current_period_end,
+        cancelAtPeriodEnd: r.cancel_at_period_end,
+        createdAt: r.created_at
+      }));
+    } catch (err) {
+      logger.warn({ err }, "Failed to list subscriptions");
+      return [];
+    }
+  },
+
+  async getSystemHealth(): Promise<SystemHealthData> {
+    let totalOrders = 0;
+    let totalPatients = 0;
+    let totalSamples = 0;
+    let totalTests = 0;
+    let dbStatus = "connected";
+
+    if (env.databaseUrl) {
+      try {
+        const [ord, pat, sam, tst] = await Promise.all([
+          db.query(`SELECT COUNT(*)::int as c FROM order_bookings`),
+          db.query(`SELECT COUNT(*)::int as c FROM patients`),
+          db.query(`SELECT COUNT(*)::int as c FROM samples`),
+          db.query(`SELECT COUNT(*)::int as c FROM tests`)
+        ]);
+        totalOrders = ord.rows[0]?.c ?? 0;
+        totalPatients = pat.rows[0]?.c ?? 0;
+        totalSamples = sam.rows[0]?.c ?? 0;
+        totalTests = tst.rows[0]?.c ?? 0;
+      } catch {
+        dbStatus = "degraded";
+      }
+    }
+
+    return {
+      status: dbStatus === "connected" ? "healthy" : "warning",
+      database: dbStatus,
+      uptimeSeconds: Math.floor(process.uptime()),
+      totalOrders,
+      totalPatients,
+      totalSamples,
+      totalTests
+    };
   },
 
   async createTenant(input: {
@@ -128,24 +344,57 @@ export const saasAdminService = {
     subdomain: string;
     plan: SubscriptionPlan;
     customDomain?: string | null;
+    maxUsers?: number;
+    maxBranches?: number;
+    enabledModules?: string[];
+    featureFlags?: Record<string, boolean>;
+    adminName?: string;
+    adminEmail?: string;
+    adminPassword?: string;
+    seedClinicalCatalog?: boolean;
+    labAddress?: string;
+    nablRegNo?: string;
+    phone?: string;
+    email?: string;
     branding?: Partial<ReturnType<typeof defaultBranding>>;
   }) {
-    const existing = tenantRepository.findBySubdomain(input.subdomain);
+    const subdomain = input.subdomain.toLowerCase().trim();
+    if (!/^[a-z0-9-]+$/.test(subdomain)) {
+      throw new AppError("Invalid subdomain format", HTTP_STATUS.BAD_REQUEST, "INVALID_SUBDOMAIN");
+    }
+
+    const existing = tenantRepository.findBySubdomain(subdomain);
     if (existing) {
       throw new AppError("Subdomain already in use", HTTP_STATUS.CONFLICT, "SUBDOMAIN_EXISTS");
     }
-    const pgExisting = await saasTenantRepository.findBySubdomain(input.subdomain);
+    const pgExisting = await saasTenantRepository.findBySubdomain(subdomain);
     if (pgExisting) {
       throw new AppError("Subdomain already in use", HTTP_STATUS.CONFLICT, "SUBDOMAIN_EXISTS");
     }
 
-    const id = randomUUID();
-    const branding = { ...defaultBranding(), ...input.branding, logoUrl: input.branding?.logoUrl ?? null };
-    const settings = defaultSettings(input.plan);
+    const id = subdomain;
+    const branding = {
+      ...defaultBranding(),
+      ...input.branding,
+      labHeaderAddress: input.labAddress ?? input.branding?.labHeaderAddress ?? "",
+      nablRegNo: input.nablRegNo ?? input.branding?.nablRegNo ?? "",
+      phone: input.phone ?? input.branding?.phone ?? "",
+      email: input.email ?? input.branding?.email ?? "",
+      logoUrl: input.branding?.logoUrl ?? null
+    };
+
+    const baseSettings = defaultSettings(input.plan);
+    const settings = {
+      ...baseSettings,
+      maxUsers: input.maxUsers ?? baseSettings.maxUsers,
+      maxBranches: input.maxBranches ?? baseSettings.maxBranches,
+      enabledModules: input.enabledModules ?? baseSettings.enabledModules
+    };
+
     const tenant = tenantRepository.create({
       id,
       name: input.name,
-      subdomain: input.subdomain,
+      subdomain,
       configuration: {
         brandingName: input.name,
         logoUrl: branding.logoUrl,
@@ -160,26 +409,213 @@ export const saasAdminService = {
       await saasTenantRepository.create({
         id,
         name: input.name,
-        subdomain: input.subdomain,
+        subdomain,
         plan: input.plan,
         customDomain: input.customDomain ?? null,
         branding,
         settings
       });
+
+      if (input.featureFlags && Object.keys(input.featureFlags).length > 0) {
+        await saasTenantRepository.updateFeatureFlags(id, input.featureFlags);
+      }
+
       await subscriptionRepository.createInitialSubscription(id, input.plan);
+
+      if (env.databaseUrl) {
+        await db.query(
+          `INSERT INTO tenant_usage_metrics (tenant_id, active_users, sample_volume_month, updated_at)
+           VALUES ($1, 1, 0, NOW())
+           ON CONFLICT (tenant_id) DO NOTHING`,
+          [id]
+        );
+      }
+
+      if (input.seedClinicalCatalog !== false) {
+        void seedQaCatalog(id).catch((err) => {
+          logger.warn({ err, tenantId: id }, "Background seed catalog skipped");
+        });
+      }
+
+      if (input.adminEmail && input.adminPassword) {
+        await registerUser({
+          tenantId: id,
+          name: input.adminName || `${input.name} Admin`,
+          email: input.adminEmail,
+          password: input.adminPassword,
+          role: "LAB_MANAGER"
+        });
+      }
     } catch (err) {
-      logger.warn({ err }, "PG tenant create partial failure");
+      logger.warn({ err, tenantId: id }, "Tenant provisioning error");
     }
 
     return tenant;
   },
 
+  async getTenantDetails(tenantId: string): Promise<TenantDetailsData> {
+    const tenant = await saasTenantRepository.findById(tenantId);
+    if (!tenant) {
+      throw new AppError("Tenant not found", HTTP_STATUS.NOT_FOUND, "TENANT_NOT_FOUND");
+    }
+
+    let users: Array<{ id: string; email: string; name: string; role: string; createdAt: string }> = [];
+    let patients: Array<{ id: string; mrn: string; name: string; phone: string | null; gender: string | null; dob: string | null; createdAt: string }> = [];
+    let orders: Array<{ id: string; orderNumber: string; patientName: string; status: string; priority: string; totalAmount: number; paymentStatus: string; createdAt: string }> = [];
+    let financials = { totalInvoiced: 0, totalCollected: 0, totalPending: 0, invoiceCount: 0 };
+    let totalTestsConfigured = 0;
+    let subscription: TenantDetailsData["subscription"] = null;
+
+    if (env.databaseUrl) {
+      try {
+        const [subRes, usrRes, patRes, ordRes, invRes, tstRes] = await Promise.all([
+          db.query(`SELECT * FROM subscriptions WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 1`, [tenantId]),
+          db.query(
+            `SELECT id, email, name, role, created_at FROM auth_users WHERE tenant_id = $1 ORDER BY created_at DESC`,
+            [tenantId]
+          ),
+          db.query(
+            `SELECT id, uhid, name, phone, gender, date_of_birth, created_at FROM patients WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 50`,
+            [tenantId]
+          ),
+          db.query(
+            `SELECT o.id, o.order_number, o.status, o.net_amount_minor, o.payment_status, o.created_at,
+                    COALESCE(p.name, 'Patient') as patient_name
+             FROM order_bookings o
+             LEFT JOIN patients p ON p.id = o.patient_id
+             WHERE o.tenant_id = $1
+             ORDER BY o.created_at DESC LIMIT 50`,
+            [tenantId]
+          ),
+          db.query(
+            `SELECT COALESCE(SUM(total_amount_minor), 0)::numeric / 100 as total_invoiced,
+                    COALESCE(SUM(paid_amount_minor), 0)::numeric / 100 as total_collected,
+                    COALESCE(SUM(due_amount_minor), 0)::numeric / 100 as total_pending,
+                    COUNT(*)::int as count
+             FROM invoices WHERE tenant_id = $1`,
+            [tenantId]
+          ),
+          db.query(`SELECT COUNT(*)::int as c FROM tests WHERE tenant_id = $1`, [tenantId])
+        ]);
+
+        users = usrRes.rows.map((r) => ({
+          id: r.id,
+          email: r.email,
+          name: r.name,
+          role: r.role,
+          createdAt: r.created_at
+        }));
+
+        patients = patRes.rows.map((r) => ({
+          id: r.id,
+          mrn: r.uhid || r.id.slice(0, 8),
+          name: r.name || "Patient",
+          phone: r.phone,
+          gender: r.gender,
+          dob: r.date_of_birth,
+          createdAt: r.created_at
+        }));
+
+        orders = ordRes.rows.map((r) => ({
+          id: r.id,
+          orderNumber: r.order_number,
+          patientName: r.patient_name,
+          status: r.status,
+          priority: "NORMAL",
+          totalAmount: Number(r.net_amount_minor || 0) / 100,
+          paymentStatus: r.payment_status,
+          createdAt: r.created_at
+        }));
+
+        const inv = invRes.rows[0] ?? { total_invoiced: 0, total_collected: 0, total_pending: 0, count: 0 };
+        financials = {
+          totalInvoiced: Number(inv.total_invoiced || 0),
+          totalCollected: Number(inv.total_collected || 0),
+          totalPending: Number(inv.total_pending || 0),
+          invoiceCount: Number(inv.count || 0)
+        };
+
+        totalTestsConfigured = tstRes.rows[0]?.c ?? 0;
+
+        const sub = subRes.rows[0];
+        if (sub) {
+          subscription = {
+            id: sub.id,
+            plan: sub.plan,
+            status: sub.status,
+            currentPeriodStart: sub.current_period_start,
+            currentPeriodEnd: sub.current_period_end,
+            cancelAtPeriodEnd: sub.cancel_at_period_end
+          };
+        }
+      } catch (err) {
+        logger.warn({ err, tenantId }, "Failed to load tenant details relations");
+      }
+    }
+
+    return {
+      tenant: {
+        id: tenant.id,
+        name: tenant.name,
+        subdomain: tenant.subdomain,
+        customDomain: tenant.customDomain,
+        plan: tenant.plan,
+        subscriptionStatus: tenant.subscriptionStatus,
+        activeUsers: users.length,
+        maxUsers: tenant.configuration.settings?.maxUsers ?? 10,
+        maxBranches: tenant.configuration.settings?.maxBranches ?? 1,
+        sampleVolumeMonth: orders.length,
+        mrrUsd: PLAN_MRR_USD[tenant.plan] ?? 0,
+        enabledModules: tenant.configuration.settings?.enabledModules ?? [],
+        featureFlags: tenant.featureFlags ?? {},
+        branding: tenant.branding,
+        finance: tenant.configuration.finance,
+        totalTestsConfigured,
+        createdAt: new Date().toISOString()
+      },
+      subscription,
+      users,
+      patients,
+      orders,
+      financials
+    };
+  },
+
+  async addTenantUser(
+    tenantId: string,
+    input: {
+      name: string;
+      email: string;
+      password: string;
+      role: string;
+    }
+  ) {
+    const tenant = await saasTenantRepository.findById(tenantId);
+    if (!tenant) {
+      throw new AppError("Tenant not found", HTTP_STATUS.NOT_FOUND, "TENANT_NOT_FOUND");
+    }
+
+    const auth = await registerUser({
+      tenantId,
+      name: input.name,
+      email: input.email,
+      password: input.password,
+      role: input.role as any
+    });
+
+    return auth.user;
+  },
+
   async updateTenant(
     tenantId: string,
     patch: {
+      name?: string;
       plan?: SubscriptionPlan;
       subscriptionStatus?: SubscriptionStatus;
       enabledModules?: string[];
+      featureFlags?: Record<string, boolean>;
+      maxUsers?: number;
+      maxBranches?: number;
       suspend?: boolean;
     }
   ): Promise<void> {
@@ -187,6 +623,9 @@ export const saasAdminService = {
     const pg = await saasTenantRepository.findById(tenantId);
     if (!mem && !pg) {
       throw new AppError("Tenant not found", HTTP_STATUS.NOT_FOUND, "TENANT_NOT_FOUND");
+    }
+    if (patch.name) {
+      await saasTenantRepository.updateConfiguration(tenantId, { name: patch.name, brandingName: patch.name });
     }
     if (patch.plan) {
       await saasTenantRepository.setPlan(tenantId, patch.plan);
@@ -198,8 +637,15 @@ export const saasAdminService = {
     if (patch.suspend) {
       await saasTenantRepository.setSubscriptionStatus(tenantId, "SUSPENDED");
     }
-    if (patch.enabledModules) {
-      await saasTenantRepository.updateSettings(tenantId, { enabledModules: patch.enabledModules });
+    if (patch.enabledModules || patch.maxUsers !== undefined || patch.maxBranches !== undefined) {
+      await saasTenantRepository.updateSettings(tenantId, {
+        ...(patch.enabledModules ? { enabledModules: patch.enabledModules } : {}),
+        ...(patch.maxUsers !== undefined ? { maxUsers: patch.maxUsers } : {}),
+        ...(patch.maxBranches !== undefined ? { maxBranches: patch.maxBranches } : {})
+      });
+    }
+    if (patch.featureFlags) {
+      await saasTenantRepository.updateFeatureFlags(tenantId, patch.featureFlags);
     }
   },
 
@@ -224,6 +670,7 @@ export const saasAdminService = {
       name: input.labName,
       subdomain,
       plan: input.plan,
+      seedClinicalCatalog: false,
       branding: {
         labHeaderAddress: input.labAddress ?? "",
         nablRegNo: input.nablRegNo ?? "",
@@ -241,11 +688,9 @@ export const saasAdminService = {
       role: "LAB_MANAGER"
     });
 
-    try {
-      await runQaDatabaseSeed(tenant.id, auth.user.id);
-    } catch (err) {
+    void runQaDatabaseSeed(tenant.id, auth.user.id).catch((err) => {
       logger.warn({ err, tenantId: tenant.id }, "Onboarding seed skipped");
-    }
+    });
 
     return {
       tenant: {

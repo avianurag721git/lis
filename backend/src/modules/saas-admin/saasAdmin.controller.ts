@@ -23,6 +23,33 @@ export const listTenants = async (_req: Request, res: Response, next: NextFuncti
   }
 };
 
+export const listAllUsers = async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const users = await saasAdminService.listAllUsers();
+    res.status(HTTP_STATUS.OK).json({ users });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const listSubscriptions = async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const subscriptions = await saasAdminService.listSubscriptions();
+    res.status(HTTP_STATUS.OK).json({ subscriptions });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getSystemHealth = async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const health = await saasAdminService.getSystemHealth();
+    res.status(HTTP_STATUS.OK).json({ health });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const createTenant = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const tenant = await saasAdminService.createTenant(req.body);
@@ -93,6 +120,26 @@ export const checkSubdomainAvailability = async (req: Request, res: Response, ne
       Boolean(tenantRepository.findBySubdomain(subdomain)) ||
       Boolean(await saasTenantRepository.findBySubdomain(subdomain));
     res.status(HTTP_STATUS.OK).json({ available: !taken, subdomain });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getTenantDetails = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const tenantId = routeParam(req.params.tenantId) as string;
+    const details = await saasAdminService.getTenantDetails(tenantId);
+    res.status(HTTP_STATUS.OK).json({ details });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const addTenantUser = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const tenantId = routeParam(req.params.tenantId) as string;
+    const user = await saasAdminService.addTenantUser(tenantId, req.body);
+    res.status(HTTP_STATUS.CREATED).json({ user });
   } catch (error) {
     next(error);
   }

@@ -14,6 +14,7 @@ const apiProxyPaths = [
   "auth",
   "health",
   "saas-admin",
+  "platform-auth",
   "api",
   "catalog",
   "patients",

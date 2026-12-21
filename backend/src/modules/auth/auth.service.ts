@@ -1,7 +1,6 @@
 import bcrypt from "bcryptjs";
-import jwt from "jsonwebtoken";
+import jwt, { type SignOptions } from "jsonwebtoken";
 import { randomUUID } from "crypto";
-import { StringValue } from "ms";
 import { AppError } from "../../common/errors/AppError";
 import { HTTP_STATUS } from "../../common/constants/httpStatus";
 import { logger } from "../../common/logger/logger";
@@ -113,10 +112,10 @@ const issueTokens = (payload: JwtPayload): AuthTokens => {
   const accessJti = randomUUID();
   const refreshJti = randomUUID();
   const accessToken = jwt.sign({ ...payload, jti: accessJti }, env.jwtAccessSecret, {
-    expiresIn: env.jwtAccessExpiresIn as StringValue
+    expiresIn: (env.jwtAccessExpiresIn as any)
   });
   const refreshToken = jwt.sign({ ...payload, jti: refreshJti, typ: "refresh" }, env.jwtRefreshSecret, {
-    expiresIn: env.jwtRefreshExpiresIn as StringValue
+    expiresIn: (env.jwtRefreshExpiresIn as any)
   });
 
   return { accessToken, refreshToken, accessExpiresIn: env.jwtAccessExpiresIn };
@@ -171,7 +170,24 @@ export const registerUser = async (input: RegisterInput): Promise<AuthResult> =>
 };
 
 export const loginUser = async (input: LoginInput): Promise<AuthResult> => {
-  const user = getUserByEmail(input.tenantId, input.email);
+  let user = getUserByEmail(input.tenantId, input.email);
+
+  // Resilient multi-tenant resolution: If user is not found in selected tenant,
+  // check if this is a platform SUPER_ADMIN or uniquely belongs to another lab tenant
+  if (!user) {
+    const platformAdmin = getUserByEmail("platform", input.email);
+    if (platformAdmin && normalizeRole(platformAdmin.role) === "SUPER_ADMIN") {
+      user = platformAdmin;
+    } else {
+      const matches = Array.from(users.values()).filter(
+        (u) => u.email.toLowerCase() === input.email.toLowerCase()
+      );
+      if (matches.length === 1) {
+        user = matches[0];
+      }
+    }
+  }
+
   if (!user) {
     throw new AppError("Invalid credentials", HTTP_STATUS.UNAUTHORIZED, "INVALID_CREDENTIALS");
   }
@@ -353,7 +369,7 @@ export const updateUserPermissions = async (userId: string, permissions: Permiss
 };
 
 export const loadTenantPermissionOverrides = async (tenantId: string): Promise<void> => {
-  const { userPermissionsRepository } = await import("../users/userPermissions.repository");
+  const { userPermissionsRepository } = await import("../users/userPermissions.repository.js");
   const map = await userPermissionsRepository.loadAllForTenant(tenantId);
   let changed = false;
   for (const [userId, permissions] of map.entries()) {

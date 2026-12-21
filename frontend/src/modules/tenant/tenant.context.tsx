@@ -3,6 +3,7 @@ import axios from "axios";
 import { httpClient } from "../../services/http";
 import { env } from "../../utils/env";
 import { useAuth } from "../auth/auth.context";
+import { normalizeRole } from "../auth/permissions";
 import { tenantService } from "./tenant.service";
 import {
   FeatureKey,
@@ -17,11 +18,30 @@ import {
   resolveSubdomain
 } from "./tenant.types";
 
+export type LabBranch = {
+  id: string;
+  label: string;
+  type: "ALL" | "WALK_IN" | "HOME_COLLECTION" | "B2B_FRANCHISEE";
+  description: string;
+};
+
+export const LAB_BRANCHES: LabBranch[] = [
+  { id: "all", label: "All Branches", type: "ALL", description: "Consolidated lab operations" },
+  { id: "main", label: "Main Central Lab", type: "WALK_IN", description: "Reference lab & walk-in counter" },
+  { id: "satellite", label: "Satellite Lab", type: "HOME_COLLECTION", description: "Phlebotomy & home collection" },
+  { id: "b2b-hub", label: "B2B Collection Hub", type: "B2B_FRANCHISEE", description: "Franchisees & hospital partners" }
+];
+
+export const BRANCH_STORAGE_KEY = "diaglab_active_branch";
+
 type TenantContextValue = {
   tenantId: string | null;
   config: TenantConfig | null;
   saas: TenantSaas | null;
   branding: TenantBranding;
+  activeBranch: string;
+  activeBranchLabel: string;
+  setActiveBranch: (branchId: string) => void;
   hasFeature: (key: FeatureKey) => boolean;
   hasModule: (module: string) => boolean;
   setTenantId: (tenantId: string) => void;
@@ -33,8 +53,39 @@ const TenantContext = createContext<TenantContextValue | undefined>(undefined);
 type Props = { children: React.ReactNode };
 
 export const TenantProvider = ({ children }: Props): JSX.Element => {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
   const [tenantId, setTenantIdState] = useState<string | null>(tenantService.getTenantId());
+  const [activeBranch, setActiveBranchState] = useState<string>(() => {
+    try {
+      return localStorage.getItem(BRANCH_STORAGE_KEY) ?? "all";
+    } catch {
+      return "all";
+    }
+  });
+
+  const setActiveBranch = useCallback((branchId: string) => {
+    setActiveBranchState(branchId);
+    try {
+      localStorage.setItem(BRANCH_STORAGE_KEY, branchId);
+      window.dispatchEvent(new CustomEvent("diaglab:branch_changed", { detail: { branchId } }));
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const activeBranchLabel = useMemo(() => {
+    return LAB_BRANCHES.find((b) => b.id === activeBranch)?.label ?? "All Branches";
+  }, [activeBranch]);
+
+  // Lab users belong to exactly one tenant; undo any stale switch so headers match their token.
+  useEffect(() => {
+    if (!user?.tenantId || normalizeRole(user.role) === "SUPER_ADMIN") return;
+    if (tenantService.getTenantId() !== user.tenantId) {
+      tenantService.setTenantId(user.tenantId);
+      setTenantIdState(user.tenantId);
+    }
+  }, [user]);
+
   const [config, setConfig] = useState<TenantConfig | null>(null);
   const [saas, setSaas] = useState<TenantSaas | null>(null);
   const [publicBranding, setPublicBranding] = useState<TenantBranding | null>(null);
@@ -112,6 +163,9 @@ export const TenantProvider = ({ children }: Props): JSX.Element => {
       config,
       saas,
       branding,
+      activeBranch,
+      activeBranchLabel,
+      setActiveBranch,
       hasFeature,
       hasModule,
       setTenantId(nextTenantId: string) {
@@ -120,7 +174,7 @@ export const TenantProvider = ({ children }: Props): JSX.Element => {
       },
       refreshConfig
     }),
-    [tenantId, config, saas, branding, hasFeature, hasModule, refreshConfig]
+    [tenantId, config, saas, branding, activeBranch, activeBranchLabel, setActiveBranch, hasFeature, hasModule, refreshConfig]
   );
 
   return <TenantContext.Provider value={value}>{children}</TenantContext.Provider>;
