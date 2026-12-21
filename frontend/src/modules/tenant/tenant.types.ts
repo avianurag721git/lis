@@ -7,6 +7,9 @@ export { defaultReportLayout, parseReportLayout } from "./reportLayout.types";
 
 export type TenantBranding = {
   logoUrl: string | null;
+  secondaryLogoUrl: string | null;
+  tagline: string;
+  medicalDirector: string;
   primaryColor: string;
   secondaryColor: string;
   labHeaderAddress: string;
@@ -86,6 +89,9 @@ export type PublicTenantBranding = {
 
 export const defaultBranding = (): TenantBranding => ({
   logoUrl: null,
+  secondaryLogoUrl: null,
+  tagline: "Accurate | Caring | Instant",
+  medicalDirector: "Medical Director, Laboratory",
   primaryColor: "#0b5cab",
   secondaryColor: "#b91c1c",
   labHeaderAddress: "",

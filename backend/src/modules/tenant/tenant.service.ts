@@ -78,12 +78,14 @@ export const tenantService = {
 
     const pgTenants = await saasTenantRepository.listAll();
     for (const row of pgTenants) {
-      options.set(row.id, { id: row.id, label: `${row.name} (${row.subdomain})` });
+      const displayName = row.configuration?.brandingName?.trim() || row.name;
+      options.set(row.id, { id: row.id, label: `${displayName} (${row.subdomain})` });
     }
 
     for (const row of tenantRepository.listAll()) {
       if (!options.has(row.id)) {
-        options.set(row.id, { id: row.id, label: `${row.name} (${row.subdomain})` });
+        const displayName = row.configuration?.brandingName?.trim() || row.name;
+        options.set(row.id, { id: row.id, label: `${displayName} (${row.subdomain})` });
       }
     }
 

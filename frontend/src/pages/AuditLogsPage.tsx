@@ -7,13 +7,42 @@ const ACTIONS: AuditAction[] = [
   "UPDATE",
   "DELETE",
   "LOGIN",
+  "LOGOUT",
   "REPORT_GENERATED",
   "PAYMENT_ACTION",
   "PAYMENT_ADDED",
   "PAYMENT_FAILED",
   "INVOICE_CLOSED",
-  "REFUND_ISSUED"
+  "REFUND_ISSUED",
+  "PATHOLOGIST_VERIFIED",
+  "PATHOLOGIST_REJECTED",
+  "REPORT_DISTRIBUTED"
 ];
+
+/** Build a short human-readable summary from the metadata JSON. */
+const metadataSummary = (meta: Record<string, unknown>): string => {
+  if (!meta || Object.keys(meta).length === 0) return "";
+  const parts: string[] = [];
+  if (meta.email) parts.push(`email: ${meta.email}`);
+  if (meta.role) parts.push(`role: ${meta.role}`);
+  if (meta.brandingName) parts.push(`branding: ${meta.brandingName}`);
+  if (meta.method && meta.path) parts.push(`${meta.method} ${meta.path}`);
+  if (parts.length > 0) return parts.join(", ");
+  // Fallback: show first 2 keys
+  return Object.entries(meta)
+    .slice(0, 2)
+    .map(([k, v]) => `${k}: ${typeof v === "object" ? "…" : String(v)}`)
+    .join(", ");
+};
+
+/** Format the user column: prefer name (email), fall back to email, then ID. */
+const formatUser = (log: AuditLog): string => {
+  if (log.userName && log.userEmail) return `${log.userName} (${log.userEmail})`;
+  if (log.userName) return log.userName;
+  if (log.userEmail) return log.userEmail;
+  if (log.userId) return log.userId;
+  return "SYSTEM";
+};
 
 export const AuditLogsPage = (): JSX.Element => {
   const [items, setItems] = useState<AuditLog[]>([]);
@@ -103,7 +132,7 @@ export const AuditLogsPage = (): JSX.Element => {
               <th>Action</th>
               <th>Entity</th>
               <th>User</th>
-              <th>Entity ID</th>
+              <th>Details</th>
             </tr>
           </thead>
           <tbody>
@@ -119,8 +148,8 @@ export const AuditLogsPage = (): JSX.Element => {
                   <td>{new Date(log.timestamp).toLocaleString()}</td>
                   <td>{log.action}</td>
                   <td>{log.entity}</td>
-                  <td>{log.userId ?? "SYSTEM"}</td>
-                  <td>{log.entityId ?? "-"}</td>
+                  <td>{formatUser(log)}</td>
+                  <td>{metadataSummary(log.metadata) || "—"}</td>
                 </tr>
               ))
             )}

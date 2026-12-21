@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Plus, ScanLine, Search, User, UserPlus, X } from "lucide-react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { ArrowRight, Check, CreditCard, ExternalLink, Plus, ScanLine, Search, Tag, Truck, User, UserPlus, X } from "lucide-react";
 import { patientsApi, Patient } from "../../modules/patients/patients.service";
 import {
   CatalogPackage,
@@ -46,7 +47,12 @@ type CartLine =
   | { key: string; itemType: "PACKAGE"; packageId: string; name: string; priceMinor: number };
 
 export const OrderBookingForm = (): JSX.Element => {
-  const { config } = useTenant();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const urlPatientId = searchParams.get("patientId");
+  const urlPatientCode = searchParams.get("patientCode") || searchParams.get("q");
+
+  const { config, activeBranch, activeBranchLabel } = useTenant();
   const tenantDefaultGst = config?.finance?.defaultGstPercent ?? defaultFinance().defaultGstPercent;
 
   const [q, setQ] = useState("");
@@ -64,7 +70,19 @@ export const OrderBookingForm = (): JSX.Element => {
   const [catalogQ, setCatalogQ] = useState("");
   const [cart, setCart] = useState<CartLine[]>([]);
 
-  const [collectionType, setCollectionType] = useState<CollectionType>("WALK_IN");
+  const [collectionType, setCollectionType] = useState<CollectionType>(() => {
+    try {
+      if (localStorage.getItem("diaglab_active_branch") === "satellite") return "HOME_COLLECTION";
+      if (localStorage.getItem("diaglab_active_branch") === "b2b-hub") return "B2B_FRANCHISEE";
+    } catch {}
+    return "WALK_IN";
+  });
+
+  useEffect(() => {
+    if (activeBranch === "main") setCollectionType("WALK_IN");
+    else if (activeBranch === "satellite") setCollectionType("HOME_COLLECTION");
+    else if (activeBranch === "b2b-hub") setCollectionType("B2B_FRANCHISEE");
+  }, [activeBranch]);
   const [franchiseeId, setFranchiseeId] = useState("");
   const [franchisees, setFranchisees] = useState<B2BFranchisee[]>([]);
   const [referralDoctor, setReferralDoctor] = useState<ReferralDoctor | null>(null);
@@ -91,6 +109,35 @@ export const OrderBookingForm = (): JSX.Element => {
   useEffect(() => {
     setTaxRate(tenantDefaultGst);
   }, [tenantDefaultGst]);
+
+  useEffect(() => {
+    if (urlPatientId) {
+      void (async () => {
+        try {
+          const p = await patientsApi.get(urlPatientId);
+          if (p) {
+            setSelectedPatientSnapshot(p);
+            setPatientId(p.id);
+            setPatientMatchesDismissed(true);
+            setQ(p.name || p.patientCode || "");
+          }
+        } catch {
+          if (urlPatientCode) {
+            const list = await patientsApi.list(urlPatientCode);
+            const found = list.find((x) => x.id === urlPatientId) ?? list[0];
+            if (found) {
+              setSelectedPatientSnapshot(found);
+              setPatientId(found.id);
+              setPatientMatchesDismissed(true);
+              setQ(found.name || found.patientCode || "");
+            }
+          }
+        }
+      })();
+    } else if (urlPatientCode) {
+      setQ(urlPatientCode);
+    }
+  }, [urlPatientId, urlPatientCode]);
 
   useEffect(() => {
     void (async () => {
@@ -365,6 +412,52 @@ export const OrderBookingForm = (): JSX.Element => {
       {error ? <p className="status-error">{error}</p> : null}
       {status ? <p className="status-muted status-banner">{status}</p> : null}
 
+      {lastOrder ? (
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 mb-4 text-foreground shadow-sm animate-in fade-in">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-sm text-emerald-950 dark:text-emerald-200">
+                  ✅ Order {lastOrder.orderNumber} Booked & Sample Tubes Created
+                </span>
+                <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                  {lastSamples.length} Tube Barcodes
+                </span>
+              </div>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Patient: <strong>{lastPatient?.name || "Patient"}</strong> · Net Payable: <strong>{money(lastOrder.netAmountMinor)}</strong>
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowStickers(true)}
+                className="btn btn-secondary btn-sm inline-flex items-center gap-1.5"
+              >
+                <Tag size={13} />
+                <span>Tube Stickers</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate(`/billing?orderId=${lastOrder.id}`)}
+                className="btn btn-primary btn-sm inline-flex items-center gap-1.5 shadow-sm"
+              >
+                <CreditCard size={13} />
+                <span>Collect Payment at Cashier →</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate("/phlebotomy")}
+                className="btn btn-secondary btn-sm inline-flex items-center gap-1.5"
+              >
+                <Truck size={13} />
+                <span>Phlebotomy Queue</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {lastOrder ? <OrderPipelineTracker orderId={lastOrder.id} className="mb-4" /> : null}
 
       <Modal
@@ -540,7 +633,14 @@ export const OrderBookingForm = (): JSX.Element => {
             </div>
 
             <div className="card">
-              <h2 className="card-title">3. Collection &amp; pricing</h2>
+              <div className="flex items-center justify-between mb-2">
+                <h2 className="card-title">3. Collection &amp; pricing</h2>
+                {activeBranch !== "all" && (
+                  <span className="text-[11px] font-semibold text-primary bg-primary/10 border border-primary/20 px-2.5 py-0.5 rounded-full">
+                    Active Branch: {activeBranchLabel}
+                  </span>
+                )}
+              </div>
               <div className="form-grid order-booking-pricing-grid">
                 <label className="form-label">
                   Collection type

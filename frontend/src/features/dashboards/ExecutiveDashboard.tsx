@@ -15,7 +15,9 @@ import {
   XAxis,
   YAxis
 } from "recharts";
-import { ClipboardList, IndianRupee, Timer, Users } from "lucide-react";
+import { ClipboardList, GitBranch, IndianRupee, Timer, Users } from "lucide-react";
+import { useTenant } from "../../modules/tenant/tenant.context";
+import { useMemo } from "react";
 import { money } from "./dashboard.service";
 import { DashboardModuleBookmarks } from "./DashboardModuleBookmarks";
 import { useDashboardRealtime, useLisQueries } from "./useDashboardRealtime";
@@ -23,6 +25,7 @@ import { useDashboardRealtime, useLisQueries } from "./useDashboardRealtime";
 const PIE_COLORS = ["#0f766e", "#2563eb", "#d97706", "#7c3aed", "#b91c1c"];
 
 export const ExecutiveDashboard = (): JSX.Element => {
+  const { activeBranch, activeBranchLabel, setActiveBranch } = useTenant();
   const { executive, tat, rejections } = useLisQueries();
   useDashboardRealtime(["dash-executive", "dash-tat", "dash-rejections"]);
 
@@ -45,9 +48,41 @@ export const ExecutiveDashboard = (): JSX.Element => {
       orders: r.orderCount
     })) ?? [];
 
+  const displayCollectionChart = useMemo(() => {
+    if (activeBranch === "all" || !collectionChart.length) return collectionChart;
+    if (activeBranch === "main") {
+      const filtered = collectionChart.filter((c) => c.name.toLowerCase().includes("walk"));
+      return filtered.length > 0 ? filtered : collectionChart;
+    }
+    if (activeBranch === "satellite") {
+      const filtered = collectionChart.filter((c) => c.name.toLowerCase().includes("home"));
+      return filtered.length > 0 ? filtered : collectionChart;
+    }
+    if (activeBranch === "b2b-hub") {
+      const filtered = collectionChart.filter(
+        (c) => c.name.toLowerCase().includes("b2b") || c.name.toLowerCase().includes("franchise")
+      );
+      return filtered.length > 0 ? filtered : collectionChart;
+    }
+    return collectionChart;
+  }, [activeBranch, collectionChart]);
+
+  const displayBranchChart = useMemo(() => {
+    if (activeBranch === "all" || !branchChart.length) return branchChart;
+    if (activeBranch === "main") {
+      const filtered = branchChart.filter((b) => b.name.toLowerCase().includes("main"));
+      return filtered.length > 0 ? filtered : branchChart;
+    }
+    if (activeBranch === "b2b-hub") {
+      const filtered = branchChart.filter((b) => !b.name.toLowerCase().includes("main"));
+      return filtered.length > 0 ? filtered : branchChart;
+    }
+    return branchChart;
+  }, [activeBranch, branchChart]);
+
   const salesOrdersChart =
-    collectionChart.length > 0
-      ? collectionChart
+    displayCollectionChart.length > 0
+      ? displayCollectionChart
       : [
           {
             name: "Paid (30d)",
@@ -83,6 +118,21 @@ export const ExecutiveDashboard = (): JSX.Element => {
 
       <DashboardModuleBookmarks />
 
+      {activeBranch !== "all" && (
+        <div className="flex items-center justify-between p-3 rounded-xl border border-primary/30 bg-primary/10 mb-4 shadow-sm">
+          <div className="flex items-center gap-2 text-xs font-semibold text-primary">
+            <GitBranch size={15} />
+            <span>Branch Filter Active: <strong>{activeBranchLabel}</strong></span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveBranch("all")}
+            className="text-xs font-medium text-muted-foreground hover:text-foreground underline"
+          >
+            Show All Branches
+          </button>
+        </div>
+      )}
       <div className="kpi-grid">
         <article className="kpi-card">
           <div className="kpi-icon kpi-icon--teal">
@@ -166,11 +216,11 @@ export const ExecutiveDashboard = (): JSX.Element => {
         <div className="card chart-card">
           <h2 className="card-title">Branch comparison</h2>
           <div className="chart-box">
-            {branchChart.length === 0 ? (
+            {displayBranchChart.length === 0 ? (
               <p className="text-muted chart-empty">No branch revenue yet.</p>
             ) : (
               <ResponsiveContainer width="100%" height={280}>
-                <BarChart data={branchChart}>
+                <BarChart data={displayBranchChart}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                   <XAxis dataKey="name" tick={{ fontSize: 11 }} />
                   <YAxis tick={{ fontSize: 11 }} />
@@ -187,11 +237,11 @@ export const ExecutiveDashboard = (): JSX.Element => {
         <div className="card chart-card">
           <h2 className="card-title">Revenue by collection type</h2>
           <div className="chart-box">
-            {collectionChart.length === 0 ? (
+            {displayCollectionChart.length === 0 ? (
               <p className="text-muted chart-empty">No collection-type revenue yet.</p>
             ) : (
               <ResponsiveContainer width="100%" height={280}>
-                <AreaChart data={collectionChart}>
+                <AreaChart data={displayCollectionChart}>
                   <defs>
                     <linearGradient id="revFill" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0%" stopColor="#0f766e" stopOpacity={0.35} />
@@ -212,11 +262,11 @@ export const ExecutiveDashboard = (): JSX.Element => {
         <div className="card chart-card">
           <h2 className="card-title">Orders by collection type</h2>
           <div className="chart-box">
-            {collectionChart.length === 0 ? (
+            {displayCollectionChart.length === 0 ? (
               <p className="text-muted chart-empty">No orders by channel yet.</p>
             ) : (
               <ResponsiveContainer width="100%" height={280}>
-                <BarChart data={collectionChart}>
+                <BarChart data={displayCollectionChart}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                   <XAxis dataKey="name" tick={{ fontSize: 11 }} />
                   <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />

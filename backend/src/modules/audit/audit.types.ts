@@ -19,6 +19,8 @@ export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 export type AuditLog = {
   id: string;
   userId: string | null;
+  userName: string | null;
+  userEmail: string | null;
   tenantId: string;
   action: AuditAction;
   entity: string;

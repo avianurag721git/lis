@@ -81,8 +81,11 @@ export const AuthProvider = ({ children }: Props): JSX.Element => {
   useEffect(() => {
     const onSessionExpired = (): void => {
       setUser(null);
-      if (window.location.pathname !== "/login") {
-        window.location.assign(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+      // Send the user to the correct login page based on current location.
+      const isSuperAdminArea = window.location.pathname.startsWith("/superadmin");
+      const loginPath = isSuperAdminArea ? "/superadmin/login" : "/login";
+      if (window.location.pathname !== loginPath) {
+        window.location.assign(`${loginPath}?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
       }
     };
     window.addEventListener(SESSION_EXPIRED_EVENT, onSessionExpired);

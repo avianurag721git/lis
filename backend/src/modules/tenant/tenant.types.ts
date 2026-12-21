@@ -4,6 +4,9 @@ export type { ReportLayoutConfig } from "../saas/reportLayout.types";
 
 export type TenantBranding = {
   logoUrl: string | null;
+  secondaryLogoUrl: string | null;
+  tagline: string;
+  medicalDirector: string;
   primaryColor: string;
   secondaryColor: string;
   labHeaderAddress: string;

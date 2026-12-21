@@ -1,5 +1,18 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import {
+  Calendar,
+  CheckCircle2,
+  Edit2,
+  LineChart,
+  Phone,
+  Plus,
+  RotateCcw,
+  Search,
+  ShoppingCart,
+  User,
+  UserPlus
+} from "lucide-react";
 import { Patient, PatientGender, patientsApi } from "../modules/patients/patients.service";
 import { LongitudinalTrajectory } from "../features/patient-portal/LongitudinalTrajectory";
 import { PatientAgeFields } from "../components/PatientAgeFields";
@@ -12,12 +25,14 @@ const genderOptions: Array<{ value: PatientGender; label: string }> = [
 ];
 
 export const PatientsPage = (): JSX.Element => {
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [q, setQ] = useState<string>(() => searchParams.get("q") ?? "");
   const [patients, setPatients] = useState<Patient[]>([]);
   const [busy, setBusy] = useState<boolean>(false);
   const [error, setError] = useState<string>("");
   const [status, setStatus] = useState<string>("");
+  const [lastCreatedPatient, setLastCreatedPatient] = useState<Patient | null>(null);
 
   const [patientCode, setPatientCode] = useState<string>("");
   const [name, setName] = useState<string>("");
@@ -62,7 +77,7 @@ export const PatientsPage = (): JSX.Element => {
 
   const beginEdit = (p: Patient): void => {
     setEditingId(p.id);
-    setPatientCode(p.patientCode);
+    setPatientCode(p.patientCode || p.uhid || "");
     setName(p.name);
     setPhone(p.phone ?? "");
     setGender(p.gender ?? "");
@@ -71,6 +86,7 @@ export const PatientsPage = (): JSX.Element => {
     setAgeUnit(p.ageUnit ?? "YEARS");
     setStatus("");
     setError("");
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const submit = async (e: FormEvent): Promise<void> => {
@@ -91,7 +107,8 @@ export const PatientsPage = (): JSX.Element => {
           ageYears: !dateOfBirth.trim() && ageUnit === "YEARS" && ageValue.trim() ? Number(ageValue) : null
         });
         setPatients((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
-        setStatus("Patient updated.");
+        setStatus("Patient updated successfully.");
+        resetForm();
       } else {
         const created = await patientsApi.create({
           patientCode,
@@ -104,7 +121,8 @@ export const PatientsPage = (): JSX.Element => {
           ageYears: !dateOfBirth.trim() && ageUnit === "YEARS" && ageValue.trim() ? Number(ageValue) : null
         });
         setPatients((prev) => [created, ...prev]);
-        setStatus("Patient registered.");
+        setLastCreatedPatient(created);
+        setStatus(`Patient "${created.name}" registered successfully.`);
         resetForm();
       }
     } catch {
@@ -119,36 +137,105 @@ export const PatientsPage = (): JSX.Element => {
     await load(q.trim() || undefined);
   };
 
+  const bookOrderForPatient = (p: Patient): void => {
+    const code = p.uhid || p.patientCode || "";
+    navigate(`/orders?patientId=${p.id}&patientCode=${encodeURIComponent(code)}`);
+  };
+
   return (
-    <section className="page-shell">
+    <section className="page-shell space-y-6">
       <div className="page-head">
-        <h1 className="page-title">Patient registration</h1>
-        <p className="page-subtitle">Register patients once, then reuse the Patient Code in Billing and Reports.</p>
+        <h1 className="page-title flex items-center gap-2">
+          <User className="h-6 w-6 text-primary" />
+          Patient Registry & History
+        </h1>
+        <p className="page-subtitle">
+          Register and manage clinical patient demographics, lookup historical records, view longitudinal trend trajectories, and launch orders.
+        </p>
       </div>
 
-      <div className="card">
-        <h2 className="card-title">{editingId ? "Edit patient" : "Register patient"}</h2>
-        {error ? <p className="status-error">{error}</p> : null}
-        {status ? <p className="text-muted">{status}</p> : null}
+      {lastCreatedPatient && (
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 shadow-sm animate-in fade-in">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <CheckCircle2 className="h-5 w-5 text-emerald-500 shrink-0" />
+              <div>
+                <p className="text-sm font-semibold text-emerald-950 dark:text-emerald-200">
+                  Patient Registered: <strong>{lastCreatedPatient.name}</strong> ({lastCreatedPatient.uhid || lastCreatedPatient.patientCode})
+                </p>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Demographics saved. You can now immediately book clinical tests and print barcode stickers.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => bookOrderForPatient(lastCreatedPatient)}
+              className="btn btn-primary btn-sm inline-flex items-center gap-1.5 self-start sm:self-auto shadow-sm"
+            >
+              <ShoppingCart size={14} />
+              Book Test Order →
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Patient Form Card */}
+      <div className="card shadow-sm">
+        <div className="flex items-center justify-between border-b border-border pb-3 mb-4">
+          <h2 className="text-base font-semibold text-foreground flex items-center gap-2">
+            <UserPlus className="h-4 w-4 text-primary" />
+            {editingId ? "Edit Patient Details" : "Register New Patient"}
+          </h2>
+          {editingId && (
+            <span className="text-xs bg-amber-500/10 text-amber-600 dark:text-amber-400 px-2 py-0.5 rounded font-medium">
+              Editing mode
+            </span>
+          )}
+        </div>
+
+        {error ? <p className="status-error mb-4">{error}</p> : null}
+        {status ? <p className="status-ok mb-4">{status}</p> : null}
 
         <form onSubmit={(e) => void submit(e)}>
           <div className="form-grid">
             <label className="form-label">
-              Patient code
-              <input value={patientCode} onChange={(e) => setPatientCode(e.target.value)} placeholder="e.g. PAT-001" required />
+              Patient code / UHID
+              <input
+                value={patientCode}
+                onChange={(e) => setPatientCode(e.target.value)}
+                placeholder="e.g. PAT-001 or UHID"
+                className="form-control"
+                required
+              />
             </label>
             <label className="form-label">
-              Name
-              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Full name" required />
+              Full name
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Patient full name"
+                className="form-control"
+                required
+              />
             </label>
             <label className="form-label">
-              Phone (optional)
-              <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+91..." />
+              Phone number (optional)
+              <input
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+91..."
+                className="form-control"
+              />
             </label>
             <label className="form-label">
-              Gender (optional)
-              <select value={gender} onChange={(e) => setGender(e.target.value as PatientGender | "")}>
-                <option value="">—</option>
+              Gender
+              <select
+                value={gender}
+                onChange={(e) => setGender(e.target.value as PatientGender | "")}
+                className="form-control"
+              >
+                <option value="">Select gender</option>
                 {genderOptions.map((g) => (
                   <option key={g.value} value={g.value}>
                     {g.label}
@@ -163,16 +250,16 @@ export const PatientsPage = (): JSX.Element => {
               onDateOfBirthChange={setDateOfBirth}
               onAgeValueChange={setAgeValue}
               onAgeUnitChange={setAgeUnit}
-              controlClassName=""
+              controlClassName="form-control"
             />
           </div>
 
-          <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-            <button type="submit" disabled={busy}>
-              {busy ? (editingId ? "Saving…" : "Registering…") : editingId ? "Save changes" : "Register"}
+          <div className="flex items-center gap-3 mt-5 pt-3 border-t border-border">
+            <button type="submit" className="btn btn-primary" disabled={busy}>
+              {busy ? (editingId ? "Saving…" : "Registering…") : editingId ? "Save Changes" : "Register Patient"}
             </button>
             {editingId ? (
-              <button type="button" onClick={resetForm} disabled={busy}>
+              <button type="button" onClick={resetForm} className="btn btn-secondary" disabled={busy}>
                 Cancel
               </button>
             ) : null}
@@ -180,56 +267,128 @@ export const PatientsPage = (): JSX.Element => {
         </form>
       </div>
 
-      <div className="card">
-        <h2 className="card-title">Patients</h2>
-        <div style={{ display: "flex", gap: 8 }}>
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by code, name, phone" style={{ flex: 1 }} />
-          <button type="button" onClick={() => void search()} disabled={busy}>
+      {/* Patients Directory Card */}
+      <div className="card shadow-sm space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-foreground">Registered Patients Directory</h2>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Search by name, UHID, or mobile phone. Launch instant test bookings or view trajectory graphs.
+            </p>
+          </div>
+          <span className="text-xs text-muted-foreground bg-muted px-2.5 py-1 rounded-full font-medium self-start sm:self-auto">
+            {patients.length} patient{patients.length === 1 ? "" : "s"} found
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Search by code, UHID, full name, phone number…"
+              className="form-control pl-9"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void search();
+              }}
+            />
+          </div>
+          <button type="button" onClick={() => void search()} className="btn btn-primary" disabled={busy}>
             Search
           </button>
-          <button type="button" onClick={() => void load()} disabled={busy}>
-            Reset
+          <button
+            type="button"
+            onClick={() => {
+              setQ("");
+              void load();
+            }}
+            className="btn btn-secondary"
+            disabled={busy}
+            title="Reset search"
+          >
+            <RotateCcw size={14} />
           </button>
         </div>
 
-        <div className="table-scroll" style={{ marginTop: 12 }}>
+        <div className="table-scroll">
           <table className="data-table">
             <thead>
               <tr>
-                <th>Code</th>
-                <th>Name</th>
+                <th>Code / UHID</th>
+                <th>Patient Name</th>
                 <th>Phone</th>
                 <th>Gender</th>
                 <th>Age</th>
-                <th />
+                <th className="text-right">Actions</th>
               </tr>
             </thead>
             <tbody>
               {patients.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="text-muted">
-                    No patients found.
+                  <td colSpan={6} className="text-muted text-center py-8">
+                    No patients found matching your search.
                   </td>
                 </tr>
               ) : (
                 patients.map((p) => (
-                  <tr key={p.id}>
-                    <td>{p.patientCode}</td>
-                    <td>{p.name}</td>
-                    <td>{p.phone ?? "—"}</td>
-                    <td>{p.gender ?? "—"}</td>
+                  <tr key={p.id} className="hover:bg-muted/40 transition-colors">
+                    <td>
+                      <span className="font-mono font-medium text-xs text-primary bg-primary/10 px-2 py-0.5 rounded">
+                        {p.uhid || p.patientCode}
+                      </span>
+                    </td>
+                    <td className="font-medium text-foreground">{p.name}</td>
+                    <td>
+                      {p.phone ? (
+                        <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                          <Phone size={12} className="shrink-0" />
+                          {p.phone}
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </td>
+                    <td>
+                      {p.gender ? (
+                        <span className="text-xs uppercase font-medium">{p.gender}</span>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </td>
                     <td>{formatPatientAge(p) ?? "—"}</td>
-                    <td style={{ textAlign: "right" }}>
-                      <button type="button" onClick={() => beginEdit(p)} disabled={busy}>
-                        Edit
-                      </button>{" "}
-                      <button
-                        type="button"
-                        onClick={() => setTrajectoryPatientId(p.id)}
-                        disabled={busy}
-                      >
-                        Trajectory
-                      </button>
+                    <td>
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => bookOrderForPatient(p)}
+                          className="btn btn-primary btn-sm inline-flex items-center gap-1 text-xs py-1 px-2.5 shadow-sm"
+                          title="Book tests for this patient"
+                        >
+                          <ShoppingCart size={13} />
+                          <span>Book Order</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => beginEdit(p)}
+                          className="btn btn-secondary btn-sm inline-flex items-center gap-1 text-xs py-1 px-2"
+                          title="Edit patient demographics"
+                        >
+                          <Edit2 size={12} />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTrajectoryPatientId(p.id)}
+                          className={`btn btn-sm inline-flex items-center gap-1 text-xs py-1 px-2 ${
+                            trajectoryPatientId === p.id ? "btn-primary" : "btn-secondary"
+                          }`}
+                          title="View longitudinal biomarker trajectory"
+                        >
+                          <LineChart size={12} />
+                          <span>Trajectory</span>
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -237,16 +396,23 @@ export const PatientsPage = (): JSX.Element => {
             </tbody>
           </table>
         </div>
-
-        {selected ? (
-          <p className="text-muted" style={{ marginTop: 12 }}>
-            Editing: <strong>{selected.patientCode}</strong>
-          </p>
-        ) : null}
       </div>
 
       {trajectoryPatientId ? (
-        <div className="card mt-4">
+        <div className="card shadow-sm animate-in fade-in">
+          <div className="flex items-center justify-between border-b border-border pb-3 mb-4">
+            <h2 className="text-base font-semibold text-foreground flex items-center gap-2">
+              <LineChart className="h-5 w-5 text-primary" />
+              Biomarker Trajectory Analysis
+            </h2>
+            <button
+              type="button"
+              onClick={() => setTrajectoryPatientId("")}
+              className="text-xs text-muted-foreground hover:text-foreground underline"
+            >
+              Close Trajectory
+            </button>
+          </div>
           <LongitudinalTrajectory
             patientId={trajectoryPatientId}
             {...(() => {
@@ -259,4 +425,3 @@ export const PatientsPage = (): JSX.Element => {
     </section>
   );
 };
-

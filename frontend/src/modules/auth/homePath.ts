@@ -7,10 +7,22 @@ import {
   type PermissionSubject
 } from "./permissions";
 
-export type HomePath = "/" | "/orders" | "/billing" | "/phlebotomy" | "/lab-receiving" | "/lab-results" | "/pathologist" | "/b2b" | "/inventory-qc" | "/account";
+export type HomePath =
+  | "/"
+  | "/superadmin"
+  | "/saas-admin"
+  | "/orders"
+  | "/billing"
+  | "/phlebotomy"
+  | "/lab-receiving"
+  | "/lab-results"
+  | "/pathologist"
+  | "/b2b"
+  | "/inventory-qc"
+  | "/account";
 
 const ROLE_HOME: Record<LabUserRole, HomePath> = {
-  SUPER_ADMIN: "/",
+  SUPER_ADMIN: "/superadmin",
   LAB_MANAGER: "/",
   RECEPTIONIST: "/orders",
   PHLEBOTOMIST: "/phlebotomy",
@@ -21,6 +33,8 @@ const ROLE_HOME: Record<LabUserRole, HomePath> = {
 };
 
 const PATH_PERMISSIONS: Array<{ path: HomePath; perms: Permission[] }> = [
+  { path: "/superadmin", perms: [] },
+  { path: "/saas-admin", perms: [] },
   { path: "/", perms: ["ANALYTICS_VIEW"] },
   { path: "/orders", perms: ["ORDER_CREATE", "PATIENT_MANAGE"] },
   { path: "/billing", perms: ["BILLING_CREATE"] },
@@ -34,6 +48,9 @@ const PATH_PERMISSIONS: Array<{ path: HomePath; perms: Permission[] }> = [
 ];
 
 const canOpen = (user: PermissionSubject, path: HomePath): boolean => {
+  if (path === "/superadmin" || path === "/saas-admin") {
+    return normalizeRole(user.role) === "SUPER_ADMIN";
+  }
   const rule = PATH_PERMISSIONS.find((r) => r.path === path);
   if (!rule || rule.perms.length === 0) return true;
   if (path === "/") return hasPermission(user, "ANALYTICS_VIEW");

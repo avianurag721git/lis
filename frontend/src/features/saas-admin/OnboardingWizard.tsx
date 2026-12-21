@@ -1,8 +1,11 @@
 import { FormEvent, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Eye, EyeOff, Loader2 } from "lucide-react";
 import { tokenService } from "../../modules/auth/token.service";
 import { tenantService } from "../../modules/tenant/tenant.service";
+import { useAuth } from "../../modules/auth/auth.context";
+import { normalizeRole } from "../../modules/auth/permissions";
 import { saasAdminApi } from "./saasAdmin.service";
 
 type Step = 1 | 2 | 3 | 4;
@@ -15,6 +18,10 @@ const PLANS = [
 
 export const OnboardingWizard = (): JSX.Element => {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const qc = useQueryClient();
+  const isSuperAdmin = Boolean(user && normalizeRole(user.role) === "SUPER_ADMIN");
+
   const [step, setStep] = useState<Step>(1);
   const [labName, setLabName] = useState("");
   const [labAddress, setLabAddress] = useState("");
@@ -31,6 +38,7 @@ export const OnboardingWizard = (): JSX.Element => {
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
+  const [createdLab, setCreatedLab] = useState<{ id: string; subdomain: string } | null>(null);
 
   useEffect(() => {
     if (subdomain.length < 2) {
@@ -63,18 +71,86 @@ export const OnboardingWizard = (): JSX.Element => {
         primaryColor,
         secondaryColor
       });
-      tenantService.setTenantId(result.tenant.id);
-      tokenService.setTokens({ accessToken: result.accessToken, refreshToken: result.refreshToken });
+
+      setCreatedLab({ id: result.tenant.id, subdomain: result.tenant.subdomain });
+      void qc.invalidateQueries({ queryKey: ["saas-overview"] });
+      void qc.invalidateQueries({ queryKey: ["saas-tenants-list"] });
+      void qc.invalidateQueries({ queryKey: ["saas-tenants"] });
+      void qc.invalidateQueries({ queryKey: ["saas-subscriptions"] });
+      void qc.invalidateQueries({ queryKey: ["saas-system-health"] });
       setDone(true);
-      setTimeout(() => navigate("/"), 1500);
-    } catch {
-      setError("Sign-up failed. Subdomain may be taken or server unavailable.");
+
+      // If called by an unauthenticated user on public sign-up, log them in automatically
+      if (!isSuperAdmin) {
+        tenantService.setTenantId(result.tenant.id);
+        tokenService.setTokens({ accessToken: result.accessToken, refreshToken: result.refreshToken });
+        setTimeout(() => navigate("/"), 1500);
+      }
+    } catch (err: unknown) {
+      const axiosErr = err as { response?: { data?: { message?: string } }; message?: string };
+      const serverMessage =
+        axiosErr?.response?.data?.message ||
+        axiosErr?.message ||
+        "Sign-up failed. Subdomain may be taken or server unavailable.";
+      setError(serverMessage);
     } finally {
       setSubmitting(false);
     }
   };
 
   if (done) {
+    if (isSuperAdmin) {
+      return (
+        <div className="onboard-success rounded-2xl border border-primary/20 bg-card p-8 text-center max-w-lg mx-auto shadow-lg space-y-4">
+          <CheckCircle2 size={56} className="text-emerald-500 mx-auto" />
+          <h2 className="text-xl font-bold text-foreground">{labName} Successfully Provisioned!</h2>
+          <p className="text-xs text-muted-foreground">
+            The laboratory tenant has been created with isolated schema, standard clinical catalog, and primary administrator credentials.
+          </p>
+
+          <div className="rounded-xl border border-border bg-muted/40 p-3.5 text-left space-y-2 text-xs font-mono">
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Tenant Slug:</span>
+              <span className="font-bold text-foreground">{createdLab?.subdomain || subdomain}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Admin Account:</span>
+              <span className="font-bold text-foreground">{adminEmail}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Selected Plan:</span>
+              <span className="font-bold text-primary">{plan}</span>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => navigate("/saas-admin?tab=tenants")}
+              className="w-full sm:w-auto px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:brightness-110 transition-all shadow-sm"
+            >
+              Go to Labs Directory
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDone(false);
+                setStep(1);
+                setLabName("");
+                setSubdomain("");
+                setAdminEmail("");
+                setAdminName("");
+                setAdminPassword("");
+              }}
+              className="w-full sm:w-auto px-4 py-2 rounded-lg border border-border bg-card text-xs font-medium text-foreground hover:bg-muted transition-colors"
+            >
+              Provision Another Lab
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="onboard-success">
         <CheckCircle2 size={48} color="var(--primary-color)" />

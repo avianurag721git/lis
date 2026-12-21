@@ -79,6 +79,12 @@ export const patientsApi = {
     return result.patient;
   },
 
+  async get(patientId: string): Promise<Patient> {
+    const { data } = await httpClient.get<ApiOk<{ patient: Patient }> | { patient: Patient }>(`/patients/${patientId}`);
+    const anyData = data as any;
+    return anyData?.data?.patient ?? anyData.patient;
+  },
+
   async update(
     patientId: string,
     patch: {

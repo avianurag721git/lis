@@ -5,6 +5,8 @@ import {
   type ColumnDef
 } from "@tanstack/react-table";
 import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { ArrowRight, Stethoscope } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { io, Socket } from "socket.io-client";
 import { env } from "../../utils/env";
@@ -28,11 +30,16 @@ const DEPARTMENTS = [
 ];
 
 export const ResultEntryGrid = (): JSX.Element => {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const urlOrderId = searchParams.get("orderId") ?? "";
+
   const { tenantId } = useTenant();
   const qc = useQueryClient();
   const [department, setDepartment] = useState("");
-  const [orderId, setOrderId] = useState("");
+  const [orderId, setOrderId] = useState<string>(() => urlOrderId);
   const [selectedId, setSelectedId] = useState("");
+  const [lastApprovedResultId, setLastApprovedResultId] = useState<string>("");
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [acks, setAcks] = useState<Record<string, string>>({});
   const [note, setNote] = useState("");
@@ -299,6 +306,7 @@ export const ResultEntryGrid = (): JSX.Element => {
     mutationFn: async () => labResultsApi.technicianApprove(buildPayload()),
     onSuccess: async (result) => {
       setMsg(`Approved · sent to pathologist queue (${result.testName})`);
+      setLastApprovedResultId(result.labResultId);
       setPathQueue((prev) => [result, ...prev.filter((r) => r.labResultId !== result.labResultId)].slice(0, 30));
       await qc.invalidateQueries({ queryKey: ["lab-results-pending"] });
       setSelectedId("");
@@ -354,7 +362,22 @@ export const ResultEntryGrid = (): JSX.Element => {
           </label>
         </div>
         {isLoading ? <p>Loading…</p> : null}
-        {msg ? <p className="text-muted">{msg}</p> : null}
+        {msg ? (
+          <div className="flex items-center justify-between gap-3 p-3 rounded-lg bg-primary/10 border border-primary/20 text-xs font-medium text-foreground mt-3">
+            <span>{msg}</span>
+            {lastApprovedResultId ? (
+              <button
+                type="button"
+                onClick={() => navigate(`/pathologist?labResultId=${lastApprovedResultId}`)}
+                className="btn btn-sm btn-primary inline-flex items-center gap-1.5 ml-auto text-xs py-1 px-3 shadow-sm"
+              >
+                <Stethoscope size={13} />
+                <span>Review in Pathologist Workbench</span>
+                <ArrowRight size={13} />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       {selected ? (

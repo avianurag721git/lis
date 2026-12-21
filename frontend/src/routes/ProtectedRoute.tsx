@@ -6,7 +6,7 @@ import { normalizeRole } from "../modules/auth/permissions";
 import { AccessDeniedPage } from "../pages/AccessDeniedPage";
 
 export const ProtectedRoute = (): JSX.Element => {
-  const { isAuthenticated, isRestoring } = useAuth();
+  const { isAuthenticated, isRestoring, user } = useAuth();
 
   if (isRestoring) {
     return (
@@ -50,4 +50,33 @@ export const SuperAdminRoute = (): JSX.Element => {
     return <Outlet />;
   }
   return <AccessDeniedPage />;
+};
+
+/**
+ * Platform Admin Route — guards the /superadmin/* section.
+ * Redirects non-authenticated users to /superadmin/login (not /login).
+ * Redirects non-SUPER_ADMIN authenticated users to /login.
+ */
+export const PlatformAdminRoute = (): JSX.Element => {
+  const { user, isAuthenticated, isRestoring } = useAuth();
+
+  if (isRestoring) {
+    return (
+      <div className="flex min-h-screen items-center justify-center gap-2 text-sm text-slate-500" role="status" aria-live="polite">
+        <Loader2 className="spin" size={18} aria-hidden />
+        Restoring your session…
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return <Navigate to="/superadmin/login" replace />;
+  }
+
+  if (!user || normalizeRole(user.role) !== "SUPER_ADMIN") {
+    // Logged in as a lab user — send them to their own login.
+    return <Navigate to="/login" replace />;
+  }
+
+  return <Outlet />;
 };

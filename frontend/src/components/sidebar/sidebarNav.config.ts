@@ -4,8 +4,10 @@ import {
   BarChart3,
   Beaker,
   Building2,
+  Calculator,
   ClipboardList,
   Cpu,
+  CreditCard,
   FileText,
   FlaskConical,
   KeyRound,
@@ -15,6 +17,7 @@ import {
   Shield,
   Stethoscope,
   Truck,
+  Users,
   Wallet
 } from "lucide-react";
 import type { Permission } from "../../modules/auth/permissions";
@@ -38,6 +41,96 @@ export type SidebarNavGroup = {
   defaultOpen?: boolean;
   items: SidebarNavItem[];
 };
+
+/** Dedicated Super Admin navigation focused on SaaS platform & subscriber management */
+export const SUPER_ADMIN_NAV_GROUPS: SidebarNavGroup[] = [
+  {
+    id: "platform-control",
+    title: "Platform Console",
+    defaultOpen: true,
+    items: [
+      {
+        to: "/superadmin",
+        label: "Platform Command Center",
+        icon: LayoutDashboard,
+        end: true,
+        matchPaths: ["/superadmin"]
+      },
+      {
+        to: "/superadmin?tab=tenants",
+        label: "Tenant 360° & Labs",
+        icon: Building2
+      },
+      {
+        to: "/superadmin?tab=subscriptions",
+        label: "Subscriptions & MRR",
+        icon: CreditCard
+      },
+      {
+        to: "/superadmin?tab=users",
+        label: "Global User Directory",
+        icon: Users
+      },
+      {
+        to: "/superadmin?tab=health",
+        label: "System Health & Ops",
+        icon: Activity
+      },
+      {
+        to: "/audit-logs",
+        label: "Global Audit Trail",
+        icon: Shield
+      },
+      {
+        to: "/operations",
+        label: "Background Jobs & Ops",
+        icon: Cpu
+      }
+    ]
+  },
+  {
+    id: "lab-workspace",
+    title: "Active Lab Workspace",
+    defaultOpen: false,
+    items: [
+      {
+        to: "/settings/catalog",
+        label: "Master Test Catalog",
+        icon: Package,
+        matchPaths: ["/settings/catalog"]
+      },
+      {
+        to: "/settings/test-studio",
+        label: "Test Studio & Formulas",
+        icon: Calculator,
+        matchPaths: ["/settings/test-studio"]
+      },
+      {
+        to: "/orders",
+        label: "Orders & Patients",
+        icon: ClipboardList,
+        matchPaths: ["/patients", "/orders"]
+      },
+      {
+        to: "/billing",
+        label: "Cashier Desk & Billing",
+        icon: Wallet,
+        matchPaths: ["/billing", "/payments"]
+      },
+      {
+        to: "/pathologist",
+        label: "Pathologist Review",
+        icon: Stethoscope,
+        matchPaths: ["/pathologist", "/reports"]
+      },
+      {
+        to: "/settings/tenant",
+        label: "Tenant Report Designer",
+        icon: Building2
+      }
+    ]
+  }
+];
 
 export const SIDEBAR_NAV_GROUPS: SidebarNavGroup[] = [
   {
@@ -147,18 +240,18 @@ export const SIDEBAR_NAV_GROUPS: SidebarNavGroup[] = [
         requiredPermission: "ANALYTICS_VIEW"
       },
       {
-        to: "/pathologist",
-        label: "PDF Reports & WhatsApp",
-        icon: FileText,
-        requiredPermission: "PATHOLOGIST_VERIFY",
-        matchPaths: ["/pathologist", "/reports"]
+        to: "/settings/test-studio",
+        label: "Test Studio & Formulas",
+        icon: Calculator,
+        requiredPermission: "SETTINGS_MANAGE",
+        matchPaths: ["/settings/test-studio"]
       },
       {
         to: "/settings/catalog",
         label: "Test Catalog",
         icon: Package,
         requiredPermission: "SETTINGS_MANAGE",
-        matchPaths: ["/settings/catalog", "/settings/test-studio"]
+        matchPaths: ["/settings/catalog"]
       },
       {
         to: "/settings/permissions",

@@ -9,6 +9,7 @@ import {
   loadTenantPermissionOverrides
 } from "./modules/auth/auth.service";
 import { seedProductionAuthUsers } from "./modules/auth/productionUsers.seed";
+import { ensureDemoTenant } from "./database/seed/seedTenants";
 import {
   startFailedJobsRetryJob,
   startPaymentReconciliationJob
