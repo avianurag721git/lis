@@ -1,6 +1,8 @@
+import type { Permission } from "../auth/permissions";
+
 export type CashierPaymentMethod = "CASH" | "UPI" | "CARD" | "TPA" | "ONLINE";
 
-export type CashierInvoiceStatus = "UNPAID" | "PARTIALLY_PAID" | "PAID";
+export type CashierInvoiceStatus = "UNPAID" | "PARTIALLY_PAID" | "PAID" | "PENDING_APPROVAL" | "CANCELLED";
 
 export type CashierInvoice = {
   id: string;
@@ -20,6 +22,8 @@ export type CashierInvoice = {
   taxRatePercent: number;
   netAmountMinor: number;
   paidAmountMinor: number;
+  /** Money owed back / returned to the patient (cancellations, post-payment reductions). */
+  refundedAmountMinor: number;
   dueAmountMinor: number;
   status: CashierInvoiceStatus;
   discountAuthorizedBy: string | null;
@@ -63,6 +67,7 @@ export type OrderBill = {
   referralCommissionPercentage: number;
   collectionType: string;
   franchiseeId: string | null;
+  orderStatus: string;
   paymentStatus: string;
   subtotalMinor: number;
   discountMinor: number;
@@ -86,9 +91,17 @@ export type AdjustOrderItemsInput = {
   }>;
   removeItemIds?: string[];
   discountMinor?: number;
-  taxRatePercent?: number;
+  /** true = 0% GST (approver only), false = tenant default GST, undefined = keep the order's current rate. */
+  taxExempt?: boolean;
   referredDoctor?: string | null;
   referralDoctorId?: string | null;
+};
+
+/** Caller context for billing decisions that depend on custom permissions, not just role. */
+export type BillingActorOptions = {
+  permissions?: Permission[];
+  /** Set by the discount-approval flow after the approver has been authorized. */
+  discountApproved?: boolean;
 };
 
 export type CollectPaymentInput = {

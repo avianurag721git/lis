@@ -3,8 +3,8 @@ import { authenticate } from "../../common/middleware/auth.middleware";
 import { attachUserPermissions, requirePermission } from "../../common/middleware/permission.middleware";
 import { requireTenant } from "../../common/middleware/tenant.middleware";
 import { validate } from "../../common/middleware/validate.middleware";
-import { bookOrder, getOrderPipeline, listHomeCollectionOrders, listOrderCatalog } from "./orders.controller";
-import { bookOrderSchema } from "./orders.validation";
+import { bookOrder, cancelOrder, getOrderPipeline, listHomeCollectionOrders, listOrderCatalog } from "./orders.controller";
+import { bookOrderSchema, cancelOrderSchema } from "./orders.validation";
 import { z } from "zod";
 
 const orderIdParams = z.object({ params: z.object({ orderId: z.string().uuid() }) });
@@ -16,5 +16,6 @@ ordersRouter.get("/catalog", ...authed, requirePermission("ORDER_CREATE"), listO
 ordersRouter.get("/home-collection", ...authed, requirePermission("ORDER_CREATE", "SAMPLE_COLLECT"), listHomeCollectionOrders);
 ordersRouter.get("/:orderId/pipeline", ...authed, requirePermission("ORDER_CREATE", "SAMPLE_COLLECT", "SAMPLE_RECEIVE", "RESULT_ENTRY", "PATHOLOGIST_VERIFY"), validate(orderIdParams), getOrderPipeline);
 ordersRouter.post("/book", ...authed, requirePermission("ORDER_CREATE"), validate(bookOrderSchema), bookOrder);
+ordersRouter.post("/:orderId/cancel", ...authed, requirePermission("REFUND_APPROVE"), validate(cancelOrderSchema), cancelOrder);
 
 export { ordersRouter };

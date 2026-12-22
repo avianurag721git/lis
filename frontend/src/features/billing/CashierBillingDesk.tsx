@@ -63,14 +63,14 @@ const billReferralDoctor = (bill: OrderBill): ReferralDoctor | null => {
 };
 
 export const CashierBillingDesk = (): JSX.Element => {
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
   const { config } = useTenant();
   const tenantDefaultGst = config?.finance?.defaultGstPercent ?? defaultFinance().defaultGstPercent;
   const role = user?.role ?? "STAFF";
   const maxPct = maxDiscountPercentForRole(role);
-  const canApprove = role === "MANAGER" || role === "TENANT_ADMIN" || role === "SUPER_ADMIN" || role === "LAB_MANAGER";
-  const canForceRemoveItems =
-    role === "SUPER_ADMIN" || role === "LAB_MANAGER" || role === "MANAGER" || role === "TENANT_ADMIN";
+  // Mirrors the server: approvers hold DISCOUNT_APPROVE_HIGH (lab manager / super admin / custom grant).
+  const canApprove = hasPermission("DISCOUNT_APPROVE_HIGH");
+  const canForceRemoveItems = canApprove;
   const qc = useQueryClient();
 
   const [selectedId, setSelectedId] = useState("");
@@ -78,7 +78,6 @@ export const CashierBillingDesk = (): JSX.Element => {
   const [discountValue, setDiscountValue] = useState(0);
   const [referralDoctor, setReferralDoctor] = useState<ReferralDoctor | null>(null);
   const [taxExempt, setTaxExempt] = useState(false);
-  const [gstPercent, setGstPercent] = useState(tenantDefaultGst);
   const [tenders, setTenders] = useState<TenderLine[]>([emptyTender()]);
   const [catalogQ, setCatalogQ] = useState("");
   const [msg, setMsg] = useState("");
@@ -148,21 +147,13 @@ export const CashierBillingDesk = (): JSX.Element => {
 
   useEffect(() => {
     if (!selected) {
-      setGstPercent(tenantDefaultGst);
+      setTaxExempt(false);
       return;
     }
-    const pct = discountPercentOfSubtotal(selected.subtotalMinor, selected.discountMinor);
-    setDiscountType("percent");
-    setDiscountValue(Math.round(Math.min(maxPct, pct) * 10) / 10);
+    // Load the stored (possibly manager-approved) discount exactly; never re-cap it to the viewer's role.
+    setDiscountType("amount");
+    setDiscountValue(selected.discountMinor / 100);
     setTaxExempt(selected.taxRatePercent === 0);
-    // Prefer rate stored on the bill; otherwise tenant finance default (never force 18%).
-    setGstPercent(
-      selected.taxRatePercent === 0
-        ? 0
-        : selected.taxRatePercent > 0
-          ? selected.taxRatePercent
-          : tenantDefaultGst
-    );
     setMsg("");
 
     const fromBill = billReferralDoctor(selected);
@@ -175,7 +166,7 @@ export const CashierBillingDesk = (): JSX.Element => {
     } else {
       setReferralDoctor(null);
     }
-  }, [selected?.orderId, tenantDefaultGst]);
+  }, [selected?.orderId]);
 
   useEffect(() => {
     void ordersApi
@@ -195,15 +186,14 @@ export const CashierBillingDesk = (): JSX.Element => {
   const liveSubtotal = selected
     ? selected.items.reduce((s, item) => s + item.priceMinor, 0)
     : cart.reduce((s, c) => s + c.priceMinor, 0);
-  const discountMinor = computeDiscountMinor(
-    liveSubtotal,
-    discountType,
-    discountType === "percent" ? Math.min(maxPct, discountValue) : discountValue
-  );
+  const discountMinor = computeDiscountMinor(liveSubtotal, discountType, discountValue);
   const discountPct = discountPercentOfSubtotal(liveSubtotal, discountMinor);
-  const needsApproval = discountPct > maxPct + 0.001;
+  // Same rule as the server: only a new, larger over-limit discount needs approval.
+  const approvedDiscountMinor = selected?.discountMinor ?? 0;
+  const needsApproval = !canApprove && discountPct > maxPct + 0.001 && discountMinor > approvedDiscountMinor;
   const taxable = Math.max(0, liveSubtotal - discountMinor);
-  const taxRate = taxExempt ? 0 : gstPercent;
+  // GST always comes from lab finance settings on the server; the desk cannot override the rate.
+  const taxRate = taxExempt ? 0 : tenantDefaultGst;
   const taxMinor = Math.round((taxable * taxRate) / 100);
   const netMinor = taxable + taxMinor;
   const referralCommissionMinor = computeReferralCommissionMinor(
@@ -234,10 +224,8 @@ export const CashierBillingDesk = (): JSX.Element => {
       return next;
     });
     setSelectedId(bill.orderId);
-    const sub = bill.items.reduce((sum, item) => sum + item.priceMinor, 0);
-    const pct = discountPercentOfSubtotal(sub || bill.subtotalMinor, bill.discountMinor);
-    setDiscountType("percent");
-    setDiscountValue(Math.round(Math.min(maxPct, pct) * 10) / 10);
+    setDiscountType("amount");
+    setDiscountValue(bill.discountMinor / 100);
     setTaxExempt(bill.taxRatePercent === 0);
   };
 
@@ -249,8 +237,7 @@ export const CashierBillingDesk = (): JSX.Element => {
     mutationFn: async (testId: string) => {
       if (!selected) throw new Error("No order");
       return billingApi.adjust(selected.orderId, {
-        addItems: [{ itemType: "TEST", testId, quantity: 1 }],
-        taxRatePercent: taxExempt ? 0 : gstPercent
+        addItems: [{ itemType: "TEST", testId, quantity: 1 }]
       });
     },
     onSuccess: async (bill) => {
@@ -264,8 +251,7 @@ export const CashierBillingDesk = (): JSX.Element => {
     mutationFn: async (itemId: string) => {
       if (!selected) throw new Error("No order");
       return billingApi.adjust(selected.orderId, {
-        removeItemIds: [itemId],
-        taxRatePercent: taxExempt ? 0 : gstPercent
+        removeItemIds: [itemId]
       });
     },
     onSuccess: async (bill) => {
@@ -304,7 +290,6 @@ export const CashierBillingDesk = (): JSX.Element => {
           orderId: selected.orderId,
           discountMinor,
           taxExempt,
-          taxRatePercent: taxExempt ? 0 : gstPercent,
           referredDoctor: referralDoctor?.name ?? null,
           referralDoctorId: referralDoctor?.id ?? null,
           payments: needsApproval ? [] : payments
@@ -324,7 +309,6 @@ export const CashierBillingDesk = (): JSX.Element => {
         items: cart.map((c) => ({ itemType: "TEST" as const, testId: c.testId, quantity: 1 })),
         discountMinor,
         taxExempt,
-        taxRatePercent: taxExempt ? 0 : gstPercent,
         referredDoctor: referralDoctor?.name ?? null,
         referralDoctorId: referralDoctor?.id ?? null,
         payments: needsApproval ? [] : payments
@@ -959,7 +943,7 @@ export const CashierBillingDesk = (): JSX.Element => {
                     value={discountValue}
                     onTypeChange={setDiscountType}
                     onValueChange={setDiscountValue}
-                    maxPercent={maxPct}
+                    {...(canApprove ? {} : { maxPercent: maxPct })}
                   />
                   <ReferralDoctorSelect value={referralDoctor} onChange={setReferralDoctor} />
                 </div>
@@ -976,53 +960,31 @@ export const CashierBillingDesk = (): JSX.Element => {
                   <span>Discount</span>
                   <span>−{money(discountMinor)}</span>
                 </div>
-                <label className="billing-tax-exempt billing-tax-exempt--summary">
-                  <input
-                    type="checkbox"
-                    checked={taxExempt}
-                    onChange={(e) => {
-                      const exempt = e.target.checked;
-                      setTaxExempt(exempt);
-                      if (!selected) return;
-                      void billingApi
-                        .adjust(selected.orderId, {
-                          taxRatePercent: exempt ? 0 : gstPercent
-                        })
-                        .then((bill) => applyBill(bill))
-                        .catch((err: { response?: { data?: { message?: string } } }) =>
-                          setMsg(err.response?.data?.message ?? "Could not update tax")
-                        );
-                    }}
-                  />
-                  <span>Tax exempt (0% GST)</span>
-                </label>
-                {!taxExempt ? (
-                  <label className="form-label billing-gst-rate">
-                    GST %
+                {canApprove ? (
+                  <label className="billing-tax-exempt billing-tax-exempt--summary">
                     <input
-                      type="number"
-                      min={0}
-                      max={40}
-                      step={0.01}
-                      value={gstPercent}
+                      type="checkbox"
+                      checked={taxExempt}
                       onChange={(e) => {
-                        const next = Number(e.target.value);
-                        setGstPercent(Number.isFinite(next) ? next : tenantDefaultGst);
-                      }}
-                      onBlur={() => {
-                        if (!selected || taxExempt) return;
+                        const exempt = e.target.checked;
+                        setTaxExempt(exempt);
+                        if (!selected) return;
                         void billingApi
-                          .adjust(selected.orderId, { taxRatePercent: gstPercent })
+                          .adjust(selected.orderId, { taxExempt: exempt })
                           .then((bill) => applyBill(bill))
-                          .catch((err: { response?: { data?: { message?: string } } }) =>
-                            setMsg(err.response?.data?.message ?? "Could not update GST rate")
-                          );
+                          .catch((err: { response?: { data?: { message?: string } } }) => {
+                            setTaxExempt(!exempt);
+                            setMsg(err.response?.data?.message ?? "Could not update tax");
+                          });
                       }}
                     />
-                    <span className="text-muted" style={{ fontSize: 11 }}>
-                      Tenant default: {tenantDefaultGst}%
-                    </span>
+                    <span>Tax exempt (0% GST)</span>
                   </label>
+                ) : null}
+                {!taxExempt ? (
+                  <p className="text-muted billing-gst-rate" style={{ fontSize: 11 }}>
+                    GST rate from lab finance settings: {tenantDefaultGst}%
+                  </p>
                 ) : null}
                 <div className="billing-summary-row">
                   <span>GST ({taxRate}%)</span>

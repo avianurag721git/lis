@@ -1,4 +1,5 @@
 import { httpClient } from "../../services/http";
+import { withIdempotencyKey } from "../../modules/payment/idempotency";
 
 export type CashierPaymentMethod = "CASH" | "UPI" | "CARD" | "TPA" | "ONLINE";
 
@@ -26,6 +27,7 @@ export type CashierInvoice = {
   taxRatePercent: number;
   netAmountMinor: number;
   paidAmountMinor: number;
+  refundedAmountMinor?: number;
   dueAmountMinor: number;
   status: string;
   discountStatus?: string;
@@ -44,6 +46,7 @@ export type OrderBill = {
   referralCommissionPercentage: number;
   collectionType: string;
   franchiseeId: string | null;
+  orderStatus?: string;
   paymentStatus: string;
   subtotalMinor: number;
   discountMinor: number;
@@ -122,7 +125,8 @@ export const billingApi = {
       addItems?: Array<{ itemType: "TEST" | "PACKAGE"; testId?: string; packageId?: string; quantity?: number }>;
       removeItemIds?: string[];
       discountMinor?: number;
-      taxRatePercent?: number;
+      /** GST comes from tenant settings; only approvers may mark a bill tax exempt. */
+      taxExempt?: boolean;
       referredDoctor?: string | null;
       referralDoctorId?: string | null;
     }
@@ -149,7 +153,6 @@ export const billingApi = {
     patient?: { name?: string; phone?: string; mobile?: string; gender?: "MALE" | "FEMALE" | "OTHER" | null; ageYears?: number | null };
     items?: Array<{ itemType: "TEST" | "PACKAGE"; testId?: string; packageId?: string; quantity?: number }>;
     discountMinor?: number;
-    taxRatePercent?: number;
     taxExempt?: boolean;
     referredDoctor?: string | null;
     referralDoctorId?: string | null;
@@ -160,7 +163,7 @@ export const billingApi = {
       tpaClaimId?: string | null;
       transactionReference?: string | null;
     }>;
-  }): Promise<{
+  }, idempotencyKey?: string): Promise<{
     bill: OrderBill;
     invoice: CashierInvoice;
     payments: CashierPayment[];
@@ -168,17 +171,19 @@ export const billingApi = {
     message: string;
     alreadySettled?: boolean;
   }> {
-    const { data } = await httpClient.post<
-      ApiOk<{
-        bill: OrderBill;
-        invoice: CashierInvoice;
-        payments: CashierPayment[];
-        discountStatus: "APPROVED" | "PENDING_APPROVAL";
-        message: string;
-        alreadySettled?: boolean;
-      }>
-    >("/billing/create-invoice", payload, { timeout: 60_000 });
-    return data.data;
+    return withIdempotencyKey("createBillingInvoice", payload, idempotencyKey, async (headers) => {
+      const { data } = await httpClient.post<
+        ApiOk<{
+          bill: OrderBill;
+          invoice: CashierInvoice;
+          payments: CashierPayment[];
+          discountStatus: "APPROVED" | "PENDING_APPROVAL";
+          message: string;
+          alreadySettled?: boolean;
+        }>
+      >("/billing/create-invoice", payload, { timeout: 60_000, headers });
+      return data.data;
+    });
   },
 
   async approveDiscount(orderId: string): Promise<{ bill: OrderBill; discountStatus: string }> {
@@ -196,12 +201,15 @@ export const billingApi = {
       tpaInsurer?: string | null;
       tpaClaimId?: string | null;
       transactionReference?: string | null;
-    }
+    },
+    idempotencyKey?: string
   ): Promise<{ bill: OrderBill; payment: CashierPayment; invoice: CashierInvoice }> {
-    const { data } = await httpClient.post<
-      ApiOk<{ bill: OrderBill; payment: CashierPayment; invoice: CashierInvoice }>
-    >(`/cashier/orders/${orderId}/pay`, payload);
-    return data.data;
+    return withIdempotencyKey(`pay:${orderId}`, payload, idempotencyKey, async (headers) => {
+      const { data } = await httpClient.post<
+        ApiOk<{ bill: OrderBill; payment: CashierPayment; invoice: CashierInvoice }>
+      >(`/cashier/orders/${orderId}/pay`, payload, { headers });
+      return data.data;
+    });
   },
 
   async payments(orderId: string): Promise<CashierPayment[]> {

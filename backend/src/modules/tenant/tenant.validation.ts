@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { safeImageUrlSchema } from "../../common/security/imageUrl.schema";
 
 export const createTenantSchema = z.object({
   body: z.object({
@@ -6,7 +7,7 @@ export const createTenantSchema = z.object({
     subdomain: z.string().trim().min(2).max(60).regex(/^[a-z0-9-]+$/),
     configuration: z.object({
       brandingName: z.string().trim().min(2).max(120),
-      logoUrl: z.string().trim().url().nullable(),
+      logoUrl: safeImageUrlSchema.nullable(),
       reportTemplate: z.enum(["STANDARD", "DETAILED"])
     })
   })
@@ -16,11 +17,12 @@ export const updateTenantConfigSchema = z.object({
   body: z.object({
     name: z.string().trim().min(2).max(120).optional(),
     brandingName: z.string().trim().min(1).max(120).optional(),
-    logoUrl: z.union([z.string().trim().url(), z.literal(""), z.null()]).optional(),
+    logoUrl: z.union([z.literal(""), safeImageUrlSchema, z.null()]).optional(),
     reportTemplate: z.enum(["STANDARD", "DETAILED"]).optional(),
     branding: z
       .object({
-        logoUrl: z.union([z.string().trim().url(), z.literal(""), z.null()]).optional(),
+        logoUrl: z.union([z.literal(""), safeImageUrlSchema, z.null()]).optional(),
+        secondaryLogoUrl: z.union([z.literal(""), safeImageUrlSchema, z.null()]).optional(),
         primaryColor: z.string().trim().min(4).max(32).optional(),
         secondaryColor: z.string().trim().min(4).max(32).optional(),
         labHeaderAddress: z.string().trim().max(500).optional(),

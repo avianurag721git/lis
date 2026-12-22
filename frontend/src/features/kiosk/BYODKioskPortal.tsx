@@ -1,8 +1,6 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { io, Socket } from "socket.io-client";
 import { CheckCircle2, QrCode, Smartphone } from "lucide-react";
-import { env } from "../../utils/env";
-import { kioskApi, QueueToken } from "./kiosk.service";
+import { isKioskProvisioned, kioskApi, QueueToken } from "./kiosk.service";
 
 const money = (minor: number): string =>
   new Intl.NumberFormat(undefined, { style: "currency", currency: "INR" }).format(minor / 100);
@@ -20,24 +18,12 @@ export const BYODKioskPortal = (): JSX.Element => {
   const [paymentRef, setPaymentRef] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [deskAlert, setDeskAlert] = useState("");
+  const [provisioned] = useState(() => isKioskProvisioned());
 
   useEffect(() => {
+    if (!provisioned) return;
     void kioskApi.catalog().then((c) => setTests(c.tests)).catch(() => setTests([]));
-  }, []);
-
-  useEffect(() => {
-    const socket: Socket = io(env.apiUrl, { transports: ["websocket", "polling"] });
-    socket.emit("join-tenant", new URLSearchParams(window.location.search).get("tenant") ?? "demo");
-    socket.on("kiosk:token-created", (payload: { data?: { tokenLabel?: string; patientName?: string } }) => {
-      if (payload.data?.tokenLabel) {
-        setDeskAlert(`${payload.data.tokenLabel} — ${payload.data.patientName ?? "Patient"}`);
-      }
-    });
-    return () => {
-      socket.disconnect();
-    };
-  }, []);
+  }, [provisioned]);
 
   const total = useMemo(() => {
     return tests.filter((t) => selected.has(t.id)).reduce((s, t) => s + t.priceMinor, 0);
@@ -81,10 +67,16 @@ export const BYODKioskPortal = (): JSX.Element => {
 
   const confirmPaid = async (): Promise<void> => {
     if (!token) return;
+    const reference = paymentRef.trim();
+    if (reference.length < 4) {
+      setError("Enter the UPI transaction ID shown in your payment app.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      await kioskApi.confirmPayment(token.id, paymentRef.trim() || `UPI-${Date.now()}`);
+      const claim = await kioskApi.confirmPayment(token.id, reference);
+      setToken(claim.token);
       setStep("done");
     } catch {
       setError("Payment confirmation failed.");
@@ -106,14 +98,13 @@ export const BYODKioskPortal = (): JSX.Element => {
         </p>
       </header>
 
-      {deskAlert ? (
-        <div className="mx-4 mt-4 rounded-lg bg-amber-500/20 border border-amber-400/40 px-4 py-2 text-sm text-amber-100">
-          Desk alert: {deskAlert}
-        </div>
-      ) : null}
-
       <main className="mx-auto max-w-lg px-4 py-6 space-y-5">
-        {step === "browse" ? (
+        {!provisioned ? (
+          <p className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
+            This kiosk is not set up yet. Please ask the lab staff to open the kiosk link provided by the lab admin.
+          </p>
+        ) : null}
+        {provisioned && step === "browse" ? (
           <form onSubmit={(e) => void book(e)} className="space-y-4">
             <label className="block space-y-1">
               <span className="text-sm text-white/70">Mobile number</span>
@@ -204,6 +195,11 @@ export const BYODKioskPortal = (): JSX.Element => {
             <CheckCircle2 className="mx-auto h-16 w-16 text-emerald-400" aria-hidden />
             <p className="text-5xl font-black tracking-tight text-emerald-300">{token.tokenLabel}</p>
             <p className="text-white/70">Show this token at the sample collection desk</p>
+            {token.paymentStatus !== "PAID" ? (
+              <p className="text-sm text-amber-200">
+                Your UPI payment will be verified at the desk before sample collection.
+              </p>
+            ) : null}
             <p className="text-sm text-white/50">Order {orderNumber}</p>
           </div>
         ) : null}

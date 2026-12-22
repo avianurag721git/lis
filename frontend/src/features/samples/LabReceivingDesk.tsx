@@ -2,11 +2,10 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowRight, FlaskConical } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { io, Socket } from "socket.io-client";
 import { labAudio } from "../../lib/audio";
 import { samplesApi } from "./samples.service";
 import type { SampleDto } from "../orders/orders.service";
-import { env } from "../../utils/env";
+import { connectRealtime, requestedRealtimeTenant } from "../../services/realtime";
 import { useTenant } from "../../modules/tenant/tenant.context";
 import { OrderPipelineTracker } from "../../components/OrderPipelineTracker";
 
@@ -33,6 +32,7 @@ export const LabReceivingDesk = (): JSX.Element => {
   const [rejectionReason, setRejectionReason] = useState("");
   const [flash, setFlash] = useState<{ ok: boolean; text: string } | null>(null);
   const [activeOrderId, setActiveOrderId] = useState("");
+  const [recollectedIds, setRecollectedIds] = useState<Set<string>>(() => new Set());
 
   const { data: samples = [] } = useQuery({
     queryKey: ["samples-desk"],
@@ -46,8 +46,7 @@ export const LabReceivingDesk = (): JSX.Element => {
 
   useEffect(() => {
     if (!tenantId) return;
-    const socket: Socket = io(env.apiUrl, { transports: ["websocket", "polling"] });
-    socket.emit("join-tenant", tenantId);
+    const socket = connectRealtime((s) => s.emit("join-tenant", requestedRealtimeTenant()));
     socket.on("sample:updated", (payload: { data?: { sample?: SampleDto } }) => {
       const sample = payload?.data?.sample;
       if (!sample) return;
@@ -108,6 +107,20 @@ export const LabReceivingDesk = (): JSX.Element => {
       setFlash({ ok: false, text: String(msg) });
       setBarcode("");
       inputRef.current?.focus();
+    }
+  });
+
+  const recollectMutation = useMutation({
+    mutationFn: (sampleId: string) => samplesApi.recollect(sampleId),
+    onSuccess: async (result) => {
+      setRecollectedIds((prev) => new Set(prev).add(result.previousSample.id));
+      setFlash({ ok: true, text: `${result.previousSample.barcode} → recollect as ${result.sample.barcode}` });
+      setActiveOrderId(result.sample.orderId);
+      await qc.invalidateQueries({ queryKey: ["samples-desk"] });
+      await qc.invalidateQueries({ queryKey: ["order-pipeline", result.sample.orderId] });
+    },
+    onError: (err: { response?: { data?: { message?: string } } }) => {
+      setFlash({ ok: false, text: String(err?.response?.data?.message ?? "Recollection failed") });
     }
   });
 
@@ -210,6 +223,17 @@ export const LabReceivingDesk = (): JSX.Element => {
                   <td>{s.status}</td>
                   <td>{new Date(s.updatedAt).toLocaleString()}</td>
                   <td className="text-right">
+                    {s.status === "REJECTED" && !s.replacedBySampleId && !recollectedIds.has(s.id) ? (
+                      <button
+                        type="button"
+                        onClick={() => recollectMutation.mutate(s.id)}
+                        disabled={recollectMutation.isPending}
+                        className="btn btn-sm btn-primary text-xs py-0.5 px-2 mr-1"
+                        title="Create a new tube for the same order and tests"
+                      >
+                        Recollect
+                      </button>
+                    ) : null}
                     {s.orderId ? (
                       <button
                         type="button"

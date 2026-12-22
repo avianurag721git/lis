@@ -1,15 +1,15 @@
+import type { Server } from "http";
 import { app } from "./app";
 import { env } from "./config/env";
 import { logger } from "./common/logger/logger";
 import { connectMongo } from "./database/mongo";
 import {
   initAuthUserCache,
+  loadAllTenantPermissionOverrides,
   seedDemoAuthUserIfEnabled,
-  seedSuperAdminIfEnabled,
-  loadTenantPermissionOverrides
+  seedSuperAdminIfEnabled
 } from "./modules/auth/auth.service";
 import { seedProductionAuthUsers } from "./modules/auth/productionUsers.seed";
-import { ensureDemoTenant } from "./database/seed/seedTenants";
 import {
   startFailedJobsRetryJob,
   startPaymentReconciliationJob
@@ -22,43 +22,53 @@ import { validateEnv } from "./config/validateEnv";
 // Validate environment before starting
 validateEnv();
 
-const server = app.listen(env.port, () => {
-  logger.info({ port: env.port, nodeEnv: env.nodeEnv }, "API server listening");
-  void (async () => {
-    try {
-      await ensureLabOpsSchema();
-      await initAuthUserCache();
-    } catch (err) {
-      logger.error({ err }, "ensureLabOpsSchema / auth hydrate failed");
-    }
-    try {
-      await connectMongo();
-    } catch (err) {
-      logger.warn({ err }, "MongoDB optional connect skipped");
-    }
-    try {
-      await seedDemoAuthUserIfEnabled();
-      await seedSuperAdminIfEnabled();
-      // Apollo + admin@lis.com use the fixed password "password123" — never seed them unless demo seeding is on.
-      if (env.authSeedDemoUser) {
-        await seedProductionAuthUsers();
-      }
-      await loadTenantPermissionOverrides("apollo");
-    } catch (err) {
-      logger.error({ err }, "AUTH seed failed");
-    }
-  })();
-});
+/**
+ * Everything the API depends on is prepared BEFORE the port opens, so no request can be served
+ * against a missing schema or an empty auth cache. Any failure here is fatal.
+ */
+const bootstrap = async (): Promise<void> => {
+  await ensureLabOpsSchema();
+  await initAuthUserCache();
 
-initRealtime(server);
-startAnalyzerSocketServer();
+  try {
+    await connectMongo();
+  } catch (err) {
+    logger.warn({ err }, "MongoDB optional connect skipped");
+  }
 
-startPaymentReconciliationJob();
-startFailedJobsRetryJob();
+  // Demo accounts only when explicitly enabled (never in production; validateEnv enforces this).
+  if (env.authSeedDemoUser) {
+    await seedDemoAuthUserIfEnabled();
+    await seedSuperAdminIfEnabled();
+    await seedProductionAuthUsers();
+  }
+  await loadAllTenantPermissionOverrides();
+};
+
+let server: Server | null = null;
+
+bootstrap()
+  .then(() => {
+    server = app.listen(env.port, () => {
+      logger.info({ port: env.port, nodeEnv: env.nodeEnv }, "API server listening");
+    });
+    initRealtime(server);
+    startAnalyzerSocketServer();
+    startPaymentReconciliationJob();
+    startFailedJobsRetryJob();
+  })
+  .catch((err) => {
+    logger.error({ err }, "Bootstrap failed; not starting the API");
+    process.exit(1);
+  });
 
 const shutdown = (signal: NodeJS.Signals): void => {
   logger.info({ signal }, "Graceful shutdown requested");
   void stopAnalyzerSocketServer().finally(() => {
+    if (!server) {
+      process.exit(0);
+      return;
+    }
     server.close(() => {
       process.exit(0);
     });

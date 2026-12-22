@@ -114,7 +114,7 @@ export const TenantManagementTable = (): JSX.Element => {
   });
   const [adminName, setAdminName] = useState("");
   const [adminEmail, setAdminEmail] = useState("");
-  const [adminPassword, setAdminPassword] = useState("Password123!");
+  const [adminPassword, setAdminPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [labAddress, setLabAddress] = useState("");
   const [nablRegNo, setNablRegNo] = useState("");
@@ -203,7 +203,7 @@ export const TenantManagementTable = (): JSX.Element => {
     setFeatureFlags({ analytics: true, refunds: true });
     setAdminName("");
     setAdminEmail("");
-    setAdminPassword("Password123!");
+    setAdminPassword("");
     setLabAddress("");
     setNablRegNo("");
     setPhone("");

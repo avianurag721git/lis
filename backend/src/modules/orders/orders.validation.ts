@@ -17,11 +17,10 @@ export const bookOrderSchema = z.object({
       })
       .optional(),
     collectionType: z.enum(["WALK_IN", "HOME_COLLECTION", "B2B_FRANCHISEE"]),
-    franchiseeId: z.string().trim().max(80).optional().nullable(),
+    franchiseeId: z.string().uuid().optional().nullable(),
     referredDoctor: z.string().trim().max(120).optional().nullable(),
     referralDoctorId: z.string().uuid().optional().nullable(),
     discountMinor: z.number().int().min(0).optional(),
-    taxRatePercent: z.number().min(0).max(40).optional(),
     items: z
       .array(
         z.object({
@@ -32,5 +31,12 @@ export const bookOrderSchema = z.object({
         })
       )
       .min(1)
+  })
+});
+
+export const cancelOrderSchema = z.object({
+  params: z.object({ orderId: z.string().uuid() }),
+  body: z.object({
+    reason: z.string().trim().min(3).max(500)
   })
 });

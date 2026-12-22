@@ -1,7 +1,8 @@
 import { FormEvent, useState } from "react";
 import { Modal } from "../../components/Modal";
 import { NumberField } from "../../components/NumberField";
-import { B2BFranchisee, b2bApi } from "./b2b.service";
+import { B2BFranchisee } from "./b2b.service";
+import { apiErrorMessage, checkTopup, devCreditWallet, startWalletTopup, TopupOutcome } from "./walletTopup";
 
 type Props = {
   franchisee: B2BFranchisee;
@@ -12,54 +13,52 @@ type Props = {
 
 export const WalletTopupModal = ({ franchisee, open, onClose, onCredited }: Props): JSX.Element | null => {
   const [rupees, setRupees] = useState(1000);
-  const [gateway, setGateway] = useState<"STRIPE" | "RAZORPAY">("STRIPE");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
+  const [pendingOrderId, setPendingOrderId] = useState<string | null>(null);
 
-  const onSubmit = async (e: FormEvent): Promise<void> => {
-    e.preventDefault();
+  const handleOutcome = (outcome: TopupOutcome): void => {
+    switch (outcome.kind) {
+      case "paid":
+        setPendingOrderId(null);
+        onCredited();
+        onClose();
+        return;
+      case "dev-credited":
+        setPendingOrderId(null);
+        setInfo("Development credit applied (server has no payment gateway keys).");
+        onCredited();
+        return;
+      case "pending":
+        setPendingOrderId(outcome.providerOrderId || null);
+        setInfo(outcome.reason);
+        return;
+      case "gateway-unconfigured":
+        setPendingOrderId(null);
+        setError("Payment gateway not configured. Contact the lab to enable Razorpay for wallet top-ups.");
+        return;
+    }
+  };
+
+  const run = async (action: () => Promise<TopupOutcome>, fallback: string): Promise<void> => {
     setBusy(true);
     setError("");
     setInfo("");
     try {
-      const amountMinor = Math.round(rupees * 100);
-      const session = await b2bApi.recharge(franchisee.id, amountMinor, gateway);
-
-      if (session.mock) {
-        // Dev / unconfigured gateway: credit immediately with an honest mock label
-        await b2bApi.confirmRecharge(franchisee.id, {
-          amountMinor,
-          gateway,
-          gatewayRef: session.paymentIntentId ?? `mock_${Date.now()}`
-        });
-        setInfo("Wallet credited in mock mode (Stripe/Razorpay keys not configured).");
-        onCredited();
-        onClose();
-        return;
-      }
-
-      if (!session.paymentIntentId && !session.clientSecret) {
-        throw new Error("Payment session incomplete");
-      }
-
-      // Live Stripe/Razorpay client checkout is not embedded here — confirm with gateway ref when present
-      await b2bApi.confirmRecharge(franchisee.id, {
-        amountMinor,
-        gateway,
-        gatewayRef: session.paymentIntentId ?? `live_${Date.now()}`
-      });
-      onCredited();
-      onClose();
+      handleOutcome(await action());
     } catch (err: unknown) {
-      const message =
-        (err as { response?: { data?: { message?: string } }; message?: string })?.response?.data?.message ??
-        (err as { message?: string })?.message ??
-        "Top-up failed";
-      setError(message);
+      setError(apiErrorMessage(err, fallback));
     } finally {
       setBusy(false);
     }
+  };
+
+  const amountMinor = Math.round(rupees * 100);
+
+  const onSubmit = (e: FormEvent): void => {
+    e.preventDefault();
+    void run(() => startWalletTopup(franchisee, amountMinor), "Top-up failed");
   };
 
   return (
@@ -73,8 +72,28 @@ export const WalletTopupModal = ({ franchisee, open, onClose, onCredited }: Prop
           <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>
             Cancel
           </button>
+          {import.meta.env.DEV ? (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={busy}
+              onClick={() => void run(() => devCreditWallet(franchisee.id, amountMinor), "Dev credit failed")}
+            >
+              Dev credit
+            </button>
+          ) : null}
+          {pendingOrderId ? (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={busy}
+              onClick={() => void run(() => checkTopup(franchisee.id, pendingOrderId), "Verification failed")}
+            >
+              Check payment
+            </button>
+          ) : null}
           <button type="submit" form="wallet-topup-form" className="btn btn-primary" disabled={busy}>
-            {busy ? "Processing…" : "Pay & credit wallet"}
+            {busy ? "Processing…" : "Pay with Razorpay"}
           </button>
         </>
       }
@@ -86,21 +105,13 @@ export const WalletTopupModal = ({ franchisee, open, onClose, onCredited }: Prop
         )}
       </p>
       <p className="text-muted" style={{ fontSize: 13 }}>
-        Without live Stripe/Razorpay keys the API returns <code>mock: true</code> and credits the wallet for local QA.
-        Configure gateway secrets for production capture.
+        The wallet is credited only after the lab server verifies the payment with Razorpay.
       </p>
-      <form id="wallet-topup-form" onSubmit={(e) => void onSubmit(e)}>
+      <form id="wallet-topup-form" onSubmit={onSubmit}>
         <div className="form-grid">
           <label className="form-label">
             Amount (₹)
             <NumberField min={100} value={rupees} onValueChange={setRupees} required />
-          </label>
-          <label className="form-label">
-            Gateway
-            <select value={gateway} onChange={(e) => setGateway(e.target.value as "STRIPE" | "RAZORPAY")}>
-              <option value="STRIPE">Stripe</option>
-              <option value="RAZORPAY">Razorpay Checkout</option>
-            </select>
           </label>
         </div>
         {info ? <p className="text-success">{info}</p> : null}

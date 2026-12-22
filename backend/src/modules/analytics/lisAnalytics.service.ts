@@ -2,6 +2,20 @@ import { db } from "../../database/postgres";
 import { env } from "../../config/env";
 import { AppError } from "../../common/errors/AppError";
 import { HTTP_STATUS } from "../../common/constants/httpStatus";
+import { ensureBillingSchema } from "../billing/billingSchema";
+
+/** Revenue-eligible orders (alias `o`): not cancelled, and no cancelled cashier invoice. */
+export const REVENUE_ORDER_FILTER = `o.status <> 'CANCELLED'
+  AND NOT EXISTS (
+    SELECT 1 FROM cashier_invoices ci
+    WHERE ci.tenant_id = o.tenant_id AND ci.order_id = o.id AND ci.status = 'CANCELLED'
+  )`;
+
+/** Order net amount (alias `o`) less completed cashier refunds. */
+export const ORDER_NET_REVENUE_MINOR = `GREATEST(0, o.net_amount_minor - COALESCE((
+    SELECT SUM(cr.amount_minor) FROM cashier_refunds cr
+    WHERE cr.tenant_id = o.tenant_id AND cr.order_id = o.id AND cr.status = 'COMPLETED'
+  ), 0))`;
 
 const ensurePg = (): void => {
   if (!env.databaseUrl) {
@@ -87,15 +101,17 @@ export const lisAnalyticsService = {
     const dayStart = startOfDay().toISOString();
     const weekStart = daysAgo(7).toISOString();
     const monthStart = daysAgo(30).toISOString();
+    await ensureBillingSchema();
 
     const revenueInRange = async (fromIso: string): Promise<{ revenueMinor: number; orderCount: number }> => {
       const r = await db.query(
-        `SELECT COALESCE(SUM(net_amount_minor), 0)::bigint AS revenue,
+        `SELECT COALESCE(SUM(${ORDER_NET_REVENUE_MINOR}), 0)::bigint AS revenue,
                 COUNT(*)::int AS orders
-         FROM order_bookings
-         WHERE tenant_id = $1
-           AND created_at >= $2::timestamptz
-           AND payment_status IN ('PAID', 'PARTIALLY_PAID', 'WALLET_SETTLED')`,
+         FROM order_bookings o
+         WHERE o.tenant_id = $1
+           AND o.created_at >= $2::timestamptz
+           AND o.payment_status IN ('PAID', 'PARTIALLY_PAID', 'WALLET_SETTLED')
+           AND ${REVENUE_ORDER_FILTER}`,
         [tenantId, fromIso]
       );
       return {
@@ -113,13 +129,14 @@ export const lisAnalyticsService = {
     const aovMinor = monthly.orderCount > 0 ? Math.round(monthly.revenueMinor / monthly.orderCount) : 0;
 
     const byType = await db.query(
-      `SELECT collection_type,
-              COALESCE(SUM(net_amount_minor), 0)::bigint AS revenue,
+      `SELECT o.collection_type,
+              COALESCE(SUM(${ORDER_NET_REVENUE_MINOR}), 0)::bigint AS revenue,
               COUNT(*)::int AS orders
-       FROM order_bookings
-       WHERE tenant_id = $1 AND created_at >= $2::timestamptz
-         AND payment_status IN ('PAID', 'PARTIALLY_PAID', 'WALLET_SETTLED', 'UNPAID')
-       GROUP BY collection_type
+       FROM order_bookings o
+       WHERE o.tenant_id = $1 AND o.created_at >= $2::timestamptz
+         AND o.payment_status IN ('PAID', 'PARTIALLY_PAID', 'WALLET_SETTLED', 'UNPAID')
+         AND ${REVENUE_ORDER_FILTER}
+       GROUP BY o.collection_type
        ORDER BY revenue DESC`,
       [tenantId, monthStart]
     );
@@ -131,11 +148,12 @@ export const lisAnalyticsService = {
            WHEN o.collection_type = 'B2B_FRANCHISEE' THEN COALESCE(f.name, o.franchisee_id, 'B2B Center')
            ELSE 'Main Branch'
          END AS branch,
-         COALESCE(SUM(o.net_amount_minor), 0)::bigint AS revenue,
+         COALESCE(SUM(${ORDER_NET_REVENUE_MINOR}), 0)::bigint AS revenue,
          COUNT(*)::int AS orders
        FROM order_bookings o
        LEFT JOIN b2b_franchisees f ON f.id::text = o.franchisee_id AND f.tenant_id = o.tenant_id
        WHERE o.tenant_id = $1 AND o.created_at >= $2::timestamptz
+         AND ${REVENUE_ORDER_FILTER}
        GROUP BY 1
        ORDER BY revenue DESC
        LIMIT 20`,
@@ -147,8 +165,9 @@ export const lisAnalyticsService = {
               COUNT(*)::int AS order_count,
               COALESCE(SUM(oi.price_minor), 0)::bigint AS revenue
        FROM order_items oi
-       JOIN order_bookings o ON o.id = oi.order_id
+       JOIN order_bookings o ON o.id = oi.order_id AND o.tenant_id = oi.tenant_id
        WHERE oi.tenant_id = $1 AND oi.item_type = 'TEST' AND o.created_at >= $2::timestamptz
+         AND ${REVENUE_ORDER_FILTER}
        GROUP BY oi.name
        ORDER BY order_count DESC
        LIMIT 10`,
@@ -160,8 +179,9 @@ export const lisAnalyticsService = {
               COUNT(*)::int AS order_count,
               COALESCE(SUM(oi.price_minor), 0)::bigint AS revenue
        FROM order_items oi
-       JOIN order_bookings o ON o.id = oi.order_id
+       JOIN order_bookings o ON o.id = oi.order_id AND o.tenant_id = oi.tenant_id
        WHERE oi.tenant_id = $1 AND oi.item_type = 'PACKAGE' AND o.created_at >= $2::timestamptz
+         AND ${REVENUE_ORDER_FILTER}
        GROUP BY oi.name
        ORDER BY order_count DESC
        LIMIT 10`,

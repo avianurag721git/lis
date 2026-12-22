@@ -4,6 +4,7 @@ import { logger } from "../../common/logger/logger";
 import { buildHl7Ack, MllpBuffer, wrapMllp } from "./mllp";
 import { analyzerIngestService } from "./analyzerIngest.service";
 import { isHl7Message } from "./hl7Parser";
+import { analyzerTcpHost, resolveAnalyzerTenantForIp } from "./analyzerConfig";
 
 let server: net.Server | null = null;
 
@@ -32,11 +33,18 @@ export const startAnalyzerSocketServer = (): net.Server | null => {
   if (server) return server;
 
   const listenPort = resolveListenPort();
-  const tenantId = env.analyzerDefaultTenantId;
+  const listenHost = analyzerTcpHost();
 
   server = net.createServer((socket) => {
     const remote = `${socket.remoteAddress ?? "?"}:${socket.remotePort ?? "?"}`;
-    logger.info({ remote }, "Analyzer TCP connected");
+    const tenantId = resolveAnalyzerTenantForIp(socket.remoteAddress);
+    if (!tenantId) {
+      logger.warn({ remote }, "Analyzer TCP connection from unauthorized IP rejected");
+      socket.destroy();
+      return;
+    }
+    logger.info({ remote, tenantId }, "Analyzer TCP connected");
+    socket.setTimeout(10 * 60 * 1000, () => socket.destroy());
     const mllp = new MllpBuffer();
     let idleTimer: NodeJS.Timeout | null = null;
 
@@ -58,7 +66,8 @@ export const startAnalyzerSocketServer = (): net.Server | null => {
     const handleMessage = async (raw: string): Promise<void> => {
       try {
         const result = await analyzerIngestService.ingestRaw(tenantId, raw, {
-          remoteAddress: remote
+          remoteAddress: remote,
+          source: "TCP"
         });
         // HL7 → MLLP ACK
         if (isHl7Message(raw)) {
@@ -110,9 +119,9 @@ export const startAnalyzerSocketServer = (): net.Server | null => {
     logger.error({ err, port: listenPort }, "Analyzer TCP server failed");
   });
 
-  server.listen(listenPort, () => {
+  server.listen(listenPort, listenHost, () => {
     logger.info(
-      { port: listenPort, tenantId, expectedByLabs: 5000 },
+      { host: listenHost, port: listenPort, expectedByLabs: 5000 },
       "Analyzer interface gateway listening (MLLP HL7 + ASTM)"
     );
   });

@@ -11,6 +11,7 @@ import {
 } from "./productionSeed.constants";
 import type { CatalogSeedResult } from "./seedCatalog";
 import type { ProductionUserIds } from "../../modules/auth/productionUsers.seed";
+import { CKD_EPI_2021_EGFR_FORMULA, evaluateFormula } from "../../modules/lab-results/formula.engine";
 
 const rupees = (amount: number): number => amount * 100;
 
@@ -380,10 +381,15 @@ const seedLabResults = async (
       await insertResultEntry(tenantId, labResultId, paramIds["Uric Acid"]!, 5.4, { refMin: 3.5, refMax: 7.2 });
       await insertResultEntry(tenantId, labResultId, paramIds["Serum Sodium"]!, 140, { refMin: 135, refMax: 145 });
       await insertResultEntry(tenantId, labResultId, paramIds["Serum Potassium"]!, 4.2, { refMin: 3.5, refMax: 5.1 });
-      await insertResultEntry(tenantId, labResultId, paramIds["eGFR"]!, 92, {
+      // C2: Compute eGFR via CKD-EPI 2021 instead of hardcoding 92
+      const computedEgfr =
+        Math.round(
+          (evaluateFormula(CKD_EPI_2021_EGFR_FORMULA, { Creatinine: 1.1, AGE: 45, SEX: "M" }) ?? 0) * 1000
+        ) / 1000;
+      await insertResultEntry(tenantId, labResultId, paramIds["eGFR"]!, computedEgfr, {
         isCalculated: true,
-        refMin: 60,
-        refMax: 120
+        refMin: 90,
+        refMax: null
       });
     }
     if (t.code === "LFT001") {
@@ -457,21 +463,17 @@ const seedLabResults = async (
       techId
     ]
   );
+  // H7: HbA1c 9.8% is elevated (diabetes range >=6.5%), not a panic/critical value
   await insertResultEntry(tenantId, hba1cResultId, paramIds["HbA1c"]!, 9.8, {
     isAbnormal: true,
-    isCritical: true,
-    flag: "HH",
+    isCritical: false,
+    flag: "H",
     refMin: 4,
     refMax: 5.6,
     deltaPrev: 8.2,
     deltaPct: 19.5
   });
-  await db.query(
-    `INSERT INTO panic_alerts (id, tenant_id, lab_result_id, parameter_id, value_numeric, message, created_by_user_id)
-     VALUES ($1,$2,$3,$4,9.8,'CRITICAL HIGH: HbA1c 9.8% (prior 8.2%)',$5)`,
-    [randomUUID(), tenantId, hba1cResultId, paramIds["HbA1c"], techId]
-  );
-  seedLog.step("Result HBA1C001", "TECHNICIAN_APPROVED · CRITICAL HIGH panic alert");
+  seedLog.step("Result HBA1C001", "TECHNICIAN_APPROVED · Elevated HbA1c (diabetes range)");
 
   seedLog.count("LabResult", resultTests.length + 1);
 };

@@ -39,7 +39,6 @@ const createInvoiceSchema = z.object({
         )
         .optional(),
       discountMinor: z.number().int().min(0).optional(),
-      taxRatePercent: z.number().min(0).max(40).optional(),
       taxExempt: z.boolean().optional(),
       referredDoctor: z.string().max(120).optional().nullable(),
       referralDoctorId: z.string().uuid().optional().nullable(),
@@ -64,7 +63,7 @@ billingRouter.post("/create-invoice", ...authed, requirePermission("BILLING_CREA
 billingRouter.post(
   "/orders/:orderId/approve-discount",
   ...authed,
-  requirePermission("DISCOUNT_APPROVE_HIGH", "BILLING_CREATE"),
+  requirePermission("DISCOUNT_APPROVE_HIGH"),
   validate(approveSchema),
   approveDiscount
 );

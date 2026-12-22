@@ -90,7 +90,7 @@ export const analyzerIngestService = {
   async ingestRaw(
     tenantId: string,
     raw: string,
-    meta?: { remoteAddress?: string }
+    meta?: { remoteAddress?: string; source?: string }
   ): Promise<AnalyzerIngestResult> {
     if (!env.databaseUrl) {
       throw new AppError("Database not configured", HTTP_STATUS.INTERNAL_SERVER_ERROR, "DB_NOT_CONFIGURED");
@@ -107,6 +107,13 @@ export const analyzerIngestService = {
     const sample = await samplesService.getByBarcode(tenantId, parsed.barcode);
     if (!sample) {
       throw new AppError(`Sample not found for barcode ${parsed.barcode}`, HTTP_STATUS.NOT_FOUND, "SAMPLE_NOT_FOUND");
+    }
+    if (sample.status !== "RECEIVED_IN_LAB") {
+      throw new AppError(
+        `Sample ${parsed.barcode} is ${sample.status}; analyzer results are accepted only for samples received in lab`,
+        HTTP_STATUS.CONFLICT,
+        "SAMPLE_NOT_RECEIVED"
+      );
     }
 
     // Ensure pending lab_results rows exist for this order's samples
@@ -147,33 +154,55 @@ export const analyzerIngestService = {
 
     const labResultIds: string[] = [];
     let populatedCount = 0;
+    const preservedParameterIds: string[] = [];
     const userId = env.analyzerSystemUserId;
+    const sourceLabel = `${parsed.protocol}${parsed.sendingApplication ? ` ${parsed.sendingApplication}` : ""} via ${
+      meta?.source ?? "analyzer"
+    }${meta?.remoteAddress ? ` (${meta.remoteAddress})` : ""}`;
+
+    type DraftEntry = { parameterId: string; value?: number | null; valueText?: string | null; criticalAckNote?: string | null };
 
     for (const [labResultId, entries] of byLabResult) {
-      // Merge with existing draft values so we don't wipe unmapped params
       const pending = await labResultService.listPending(tenantId, { orderId: sample.orderId });
       const current = pending.find((p) => p.labResultId === labResultId);
-      const mergedMap = new Map<string, { parameterId: string; value?: number | null; valueText?: string | null }>();
-      if (current) {
-        for (const e of current.entries) {
-          const base: { parameterId: string; value?: number | null; valueText?: string | null } = {
-            parameterId: e.parameterId
-          };
-          if (e.value != null) base.value = e.value;
-          mergedMap.set(e.parameterId, base);
-        }
+      if (current && !["PENDING", "PROCESSING", "DRAFT"].includes(String(current.status))) {
+        continue;
       }
+
+      // Keep everything already on the draft (numeric + text values, critical acknowledgements).
+      const mergedMap = new Map<string, DraftEntry>();
+      for (const e of current?.entries ?? []) {
+        const hasValue = e.value != null || Boolean(e.valueText?.trim());
+        if (!hasValue && !e.criticalAckNote) continue;
+        const base: DraftEntry = { parameterId: e.parameterId };
+        if (e.value != null) base.value = e.value;
+        if (e.valueText != null) base.valueText = e.valueText;
+        if (e.criticalAckNote != null) base.criticalAckNote = e.criticalAckNote;
+        mergedMap.set(e.parameterId, base);
+      }
+
+      // Analyzer values only fill parameters that have no value yet; technician entries are never overwritten.
+      let applied = 0;
       for (const e of entries) {
-        mergedMap.set(e.parameterId, e);
+        const prior = mergedMap.get(e.parameterId);
+        if (prior && (prior.value != null || Boolean(prior.valueText?.trim()))) {
+          preservedParameterIds.push(e.parameterId);
+          continue;
+        }
+        mergedMap.set(e.parameterId, { ...(prior ?? {}), ...e });
+        applied += 1;
       }
-      const merged = [...mergedMap.values()];
+      if (applied === 0) continue;
+
+      const stamp = `[Analyzer ${sourceLabel} ${new Date().toISOString()}: ${applied} value(s)]`;
+      const technicianNote = [current?.technicianNote?.trim(), stamp].filter(Boolean).join("\n").slice(-4000);
       await labResultService.saveDraft(tenantId, userId, {
         labResultId,
-        technicianNote: `Auto-populated from ${parsed.protocol} analyzer${parsed.sendingApplication ? ` (${parsed.sendingApplication})` : ""}`,
-        entries: merged
+        technicianNote,
+        entries: [...mergedMap.values()]
       });
       labResultIds.push(labResultId);
-      populatedCount += entries.length;
+      populatedCount += applied;
     }
 
     const result: AnalyzerIngestResult = {
@@ -183,6 +212,7 @@ export const analyzerIngestService = {
       labResultIds,
       populatedCount,
       unmatchedCodes,
+      preservedParameterIds,
       protocol: parsed.protocol
     };
 

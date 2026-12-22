@@ -1,10 +1,9 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { io, Socket } from "socket.io-client";
 import { Check } from "lucide-react";
 import { ordersApi, type OrderPipelineStatus } from "../features/orders/orders.service";
 import { useTenant } from "../modules/tenant/tenant.context";
-import { env } from "../utils/env";
+import { connectRealtime, requestedRealtimeTenant } from "../services/realtime";
 import { cn } from "../lib/utils";
 
 type Props = {
@@ -26,9 +25,10 @@ export const OrderPipelineTracker = ({ orderId, compact, className }: Props): JS
 
   useEffect(() => {
     if (!tenantId || !orderId) return;
-    const socket: Socket = io(env.apiUrl, { transports: ["websocket", "polling"] });
-    socket.emit("join-tenant", tenantId);
-    socket.emit("join-order", orderId);
+    const socket = connectRealtime((s) => {
+      s.emit("join-tenant", requestedRealtimeTenant());
+      s.emit("join-order", orderId);
+    });
     const refresh = (): void => {
       void qc.invalidateQueries({ queryKey: ["order-pipeline", orderId] });
     };

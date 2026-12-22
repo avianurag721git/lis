@@ -45,19 +45,16 @@ const refreshAccessTokenOnce = (): Promise<string> => {
   if (!refreshInFlight) {
     refreshInFlight = (async () => {
       const tenantId = tenantService.getTenantId();
-      const memoryRefresh = tokenService.getRefreshToken();
-      const response = await axios.post<{ accessToken: string; refreshToken?: string }>(
+      // The refresh token lives only in the HttpOnly cookie; the browser sends it automatically.
+      const response = await axios.post<{ accessToken: string }>(
         `${env.apiUrl}/auth/refresh`,
-        memoryRefresh ? { refreshToken: memoryRefresh } : {},
+        {},
         {
           withCredentials: true,
           ...(tenantId ? { headers: { "x-tenant-id": tenantId } } : {})
         }
       );
-      tokenService.setTokens({
-        accessToken: response.data.accessToken,
-        ...(response.data.refreshToken ? { refreshToken: response.data.refreshToken } : {})
-      });
+      tokenService.setAccessToken(response.data.accessToken);
       return response.data.accessToken;
     })().finally(() => {
       refreshInFlight = null;

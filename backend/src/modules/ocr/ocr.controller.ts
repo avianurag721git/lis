@@ -8,8 +8,8 @@ import { ocrService } from "./ocr.service";
 export const parsePrescriptionSchema = validate(
   z.object({
     body: z.object({
-      base64: z.string().min(100),
-      mimeType: z.string().optional()
+      base64: z.string().min(100).max(4_000_000),
+      mimeType: z.string().max(50).optional()
     })
   })
 );

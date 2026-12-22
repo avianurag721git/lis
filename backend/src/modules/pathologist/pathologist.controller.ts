@@ -22,7 +22,11 @@ export const verifySingle = async (req: Request, res: Response, next: NextFuncti
     if (!req.tenantId || !req.authUser?.userId) {
       throw new AppError("Auth/tenant required", HTTP_STATUS.BAD_REQUEST, "CONTEXT_REQUIRED");
     }
-    const data = await pathologistService.verifySingle(req.tenantId, req.authUser.userId, req.body);
+    const body = req.body as { labResultId: string; clinicalImpression?: string | null };
+    const data = await pathologistService.verifySingle(req.tenantId, req.authUser.userId, {
+      labResultId: body.labResultId,
+      clinicalImpression: body.clinicalImpression ?? null
+    });
     ok(res, data);
   } catch (err) {
     next(err);
@@ -34,7 +38,11 @@ export const verifyBatch = async (req: Request, res: Response, next: NextFunctio
     if (!req.tenantId || !req.authUser?.userId) {
       throw new AppError("Auth/tenant required", HTTP_STATUS.BAD_REQUEST, "CONTEXT_REQUIRED");
     }
-    const data = await pathologistService.verifyBatch(req.tenantId, req.authUser.userId, req.body);
+    const body = req.body as { orderIds?: string[]; labResultIds?: string[] };
+    const data = await pathologistService.verifyBatch(req.tenantId, req.authUser.userId, {
+      ...(body.orderIds ? { orderIds: body.orderIds } : {}),
+      ...(body.labResultIds ? { labResultIds: body.labResultIds } : {})
+    });
     ok(res, data);
   } catch (err) {
     next(err);
@@ -46,7 +54,12 @@ export const rejectRerun = async (req: Request, res: Response, next: NextFunctio
     if (!req.tenantId || !req.authUser?.userId) {
       throw new AppError("Auth/tenant required", HTTP_STATUS.BAD_REQUEST, "CONTEXT_REQUIRED");
     }
-    const result = await pathologistService.rejectRerun(req.tenantId, req.authUser.userId, req.body);
+    const body = req.body as { labResultId: string; note: string; recollect?: boolean };
+    const result = await pathologistService.rejectRerun(req.tenantId, req.authUser.userId, {
+      labResultId: body.labResultId,
+      note: body.note,
+      recollect: body.recollect === true
+    });
     ok(res, { result });
   } catch (err) {
     next(err);
@@ -70,7 +83,12 @@ export const putProfile = async (req: Request, res: Response, next: NextFunction
     if (!req.tenantId || !req.authUser?.userId) {
       throw new AppError("Auth/tenant required", HTTP_STATUS.BAD_REQUEST, "CONTEXT_REQUIRED");
     }
-    const profile = await pathologistService.upsertProfile(req.tenantId, req.authUser.userId, req.body);
+    const body = req.body as { fullName: string; medicalLicenseNumber: string; digitalSignatureUrl?: string | null };
+    const profile = await pathologistService.upsertProfile(req.tenantId, req.authUser.userId, {
+      fullName: body.fullName,
+      medicalLicenseNumber: body.medicalLicenseNumber,
+      digitalSignatureUrl: body.digitalSignatureUrl ?? null
+    });
     ok(res, { profile });
   } catch (err) {
     next(err);

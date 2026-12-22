@@ -6,23 +6,12 @@ type LoginInput = {
   password: string;
 };
 
-type RegisterInput = {
-  name: string;
-  email: string;
-  password: string;
-  role: "TENANT_ADMIN" | "STAFF";
-};
-
 export const authService = {
   async login(payload: LoginInput): Promise<LoginResponse> {
     const { data } = await httpClient.post<LoginResponse>("/auth/login", payload);
     return data;
   },
-  async register(payload: RegisterInput): Promise<LoginResponse> {
-    const { data } = await httpClient.post<LoginResponse>("/auth/register", payload);
-    return data;
-  },
-  async refresh(): Promise<{ accessToken: string; refreshToken?: string }> {
+  async refresh(): Promise<{ accessToken: string }> {
     const { data } = await httpClient.post<{ accessToken: string; refreshToken?: string }>("/auth/refresh", {});
     return data;
   },

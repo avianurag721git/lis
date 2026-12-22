@@ -3,6 +3,7 @@ import { db, DbClient } from "../../database/postgres";
 import { env } from "../../config/env";
 import { AppError } from "../../common/errors/AppError";
 import { HTTP_STATUS } from "../../common/constants/httpStatus";
+import { logger } from "../../common/logger/logger";
 import { inventoryAlertService } from "./inventoryAlert.service";
 import { CreatePurchaseOrderInput, CreateReagentInput, PurchaseOrder, Reagent } from "./inventory.types";
 
@@ -146,6 +147,10 @@ export const reagentService = {
          unit_cost_minor = COALESCE($13, unit_cost_minor),
          supplier_name = COALESCE($14, supplier_name),
          branch_id = COALESCE($15, branch_id),
+         low_stock_alerted_at = CASE
+           WHEN COALESCE($6, remaining_tests) > COALESCE($7, reorder_level) THEN NULL
+           ELSE low_stock_alerted_at
+         END,
          updated_at = NOW()
        WHERE tenant_id = $1 AND id = $2`,
       [
@@ -245,20 +250,32 @@ export const reagentService = {
       );
       const row = lot.rows[0];
       if (!row) {
+        logger.warn({ tenantId, labResultId, testId }, "REAGENT_OUT_OF_STOCK: no active lot to deduct from");
         return { reagent: null, deducted: false, purchaseOrder: null };
       }
 
-      const next = Number(row.remaining_tests) - 1;
-      await client.query(`UPDATE reagents SET remaining_tests = $2, updated_at = NOW() WHERE id = $1`, [
-        row.id,
-        next
-      ]);
-      await client.query(
+      // Claim the deduction first; a concurrent/retried call blocks on the unique key and then no-ops.
+      const claimed = await client.query(
         `INSERT INTO reagent_deductions (id, tenant_id, reagent_id, lab_result_id, test_id, deducted_count)
          VALUES ($1,$2,$3,$4,$5,1)
-         ON CONFLICT (tenant_id, lab_result_id) DO NOTHING`,
+         ON CONFLICT (tenant_id, lab_result_id) DO NOTHING
+         RETURNING id`,
         [randomUUID(), tenantId, row.id, labResultId, testId]
       );
+      if (!claimed.rowCount) {
+        return { reagent: null, deducted: false, purchaseOrder: null };
+      }
+
+      const updated = await client.query(
+        `UPDATE reagents SET remaining_tests = remaining_tests - 1, updated_at = NOW()
+         WHERE tenant_id = $1 AND id = $2 AND remaining_tests > 0
+         RETURNING remaining_tests`,
+        [tenantId, row.id]
+      );
+      if (!updated.rows[0]) {
+        throw new AppError("Reagent lot is out of stock", HTTP_STATUS.CONFLICT, "REAGENT_OUT_OF_STOCK");
+      }
+      const next = Number(updated.rows[0].remaining_tests);
       await client.query(`UPDATE lab_results SET reagent_lot_id = $3 WHERE tenant_id = $1 AND id = $2`, [
         tenantId,
         labResultId,

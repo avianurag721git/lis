@@ -8,6 +8,17 @@ export type Test = {
   departmentId: string;
   name: string;
   code: string | null;
+  priceMinor: number;
+  sampleType: string;
+  tubeColor: string;
+};
+
+export type TestPackage = {
+  id: string;
+  name: string;
+  code: string | null;
+  priceMinor: number;
+  testIds: string[];
 };
 
 export type TestParameter = {
@@ -47,6 +58,8 @@ export type TestParameterStudio = TestParameter & {
   methodology: string | null;
   analyzerCode: string | null;
   ranges: ParameterNormalRangeRule[];
+  /** Other tests in this lab that use the same parameter record (empty when test-owned). */
+  sharedWithTests: Array<{ id: string; name: string }>;
 };
 
 export type TestStudioPayload = {
@@ -62,7 +75,8 @@ export type ParameterNormalRangeRule = {
   gender: PatientGender;
   ageMin: number | null;
   ageMax: number | null;
+  ageMinDays?: number | null;
+  ageMaxDays?: number | null;
   normalMin: number | null;
   normalMax: number | null;
 };
-

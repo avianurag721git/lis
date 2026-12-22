@@ -12,6 +12,8 @@ build/
 .env
 .env.local
 .env.*.local
+# Local credential notes must never be committed
+cres.txt
 backend/.env
 frontend/.env
 

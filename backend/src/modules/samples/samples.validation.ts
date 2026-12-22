@@ -27,6 +27,15 @@ export const receiveSampleSchema = z.object({
   })
 });
 
+export const recollectSampleSchema = z.object({
+  params: z.object({ sampleId: z.string().uuid() }),
+  body: z
+    .object({
+      reason: z.string().trim().max(300).optional().nullable()
+    })
+    .optional()
+});
+
 export const rapidScanSchema = z.object({
   body: z.object({
     barcode: z.string().trim().min(3)

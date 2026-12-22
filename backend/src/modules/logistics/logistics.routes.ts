@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { authenticate } from "../../common/middleware/auth.middleware";
+import { requirePermission } from "../../common/middleware/permission.middleware";
 import { requireTenant } from "../../common/middleware/tenant.middleware";
 import {
   bookingIdParamSchema,
@@ -16,10 +17,30 @@ import {
 const logisticsRouter = Router();
 const logisticsPublicRouter = Router();
 
-logisticsRouter.post("/trips/start", authenticate, requireTenant, startTripSchema, startTrip);
-logisticsRouter.post("/trips/:tripId/complete", authenticate, requireTenant, tripIdParamSchema, completeTrip);
-logisticsRouter.get("/trips/active", authenticate, requireTenant, listActiveTrips);
-logisticsRouter.get("/trips/by-order/:orderId", authenticate, requireTenant, orderIdParamSchema, getTripByOrder);
+logisticsRouter.post("/trips/start", authenticate, requireTenant, requirePermission("SAMPLE_COLLECT"), startTripSchema, startTrip);
+logisticsRouter.post(
+  "/trips/:tripId/complete",
+  authenticate,
+  requireTenant,
+  requirePermission("SAMPLE_COLLECT"),
+  tripIdParamSchema,
+  completeTrip
+);
+logisticsRouter.get(
+  "/trips/active",
+  authenticate,
+  requireTenant,
+  requirePermission("SAMPLE_COLLECT", "SAMPLE_RECEIVE", "ORDER_CREATE"),
+  listActiveTrips
+);
+logisticsRouter.get(
+  "/trips/by-order/:orderId",
+  authenticate,
+  requireTenant,
+  requirePermission("SAMPLE_COLLECT", "SAMPLE_RECEIVE", "ORDER_CREATE"),
+  orderIdParamSchema,
+  getTripByOrder
+);
 
 logisticsPublicRouter.get("/track/:bookingId", bookingIdParamSchema, getPublicTrack);
 

@@ -3,8 +3,8 @@ import { AppError } from "../../common/errors/AppError";
 import { HTTP_STATUS } from "../../common/constants/httpStatus";
 import { auditService } from "../audit/audit.service";
 import {
-  getUserById,
   listTenantUsers,
+  resolveUserById,
   updateUserPermissions as applyUserPermissions
 } from "../auth/auth.service";
 import {
@@ -21,7 +21,7 @@ import { userPermissionsRepository } from "./userPermissions.repository";
 export type TenantUserRow = PublicUser;
 
 export const usersService = {
-  listTenantStaff(tenantId: string): TenantUserRow[] {
+  async listTenantStaff(tenantId: string): Promise<TenantUserRow[]> {
     return listTenantUsers(tenantId);
   },
 
@@ -31,7 +31,7 @@ export const usersService = {
     permissions: Permission[];
     modifiedByUserId: string;
   }): Promise<TenantUserRow> {
-    const target = getUserById(input.targetUserId);
+    const target = await resolveUserById(input.targetUserId);
     if (!target || target.tenantId !== input.tenantId) {
       throw new AppError("User not found", HTTP_STATUS.NOT_FOUND, "USER_NOT_FOUND");
     }

@@ -15,7 +15,8 @@ export const auditTrail = (action: AuditAction, entity: string) => {
             metadata: {
               path: req.path,
               method: req.method,
-              body: req.body
+              // Only the body's keys are recorded; sensitive values are stripped by the audit service.
+              body: req.body && typeof req.body === "object" ? req.body : {}
             }
           });
         });

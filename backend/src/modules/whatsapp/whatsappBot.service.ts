@@ -1,10 +1,12 @@
 import { db } from "../../database/postgres";
 import { env } from "../../config/env";
 import { decryptReportBuffer, nablPdfEngine } from "../pdf-engine/nablPdf.engine";
+import { ensureReportSecuritySchema } from "../pdf-engine/reportSecurity.schema";
 import { ordersService } from "../orders/orders.service";
 import { patientsRepository } from "../patients/patients.repository";
 import { whatsappCloudService } from "./whatsappCloud.service";
 import { whatsappSessionRepository } from "./whatsappSession.repository";
+import { resolveWhatsAppTenant, whatsappDefaultCountryCode } from "./whatsappSecurity";
 import {
   IncomingWhatsAppMessage,
   OutboundWhatsAppMessage,
@@ -13,7 +15,8 @@ import {
 } from "./whatsapp.types";
 import { logger } from "../../common/logger/logger";
 
-const defaultTenant = (): string => env.whatsappDefaultTenantId || env.authSeedTenantId;
+const WHATSAPP_BOOKING_SOURCE = "WhatsApp Bot";
+const MAX_WHATSAPP_BOOKINGS_PER_DAY = 2;
 
 const mainMenuMessage = (): OutboundWhatsAppMessage => ({
   kind: "buttons",
@@ -25,59 +28,73 @@ const mainMenuMessage = (): OutboundWhatsAppMessage => ({
   ]
 });
 
-const normalizeLookup = (raw: string): string => raw.trim();
+/**
+ * SQL predicate: patient phone (any formatting) equals the sender's WhatsApp number.
+ * `$sender` = sender digits in E.164 (no +); `$cc` = default country code for 10-digit national numbers.
+ * The sender number is authenticated by Meta (signed webhook), so this binds data to the phone owner.
+ */
+const phoneMatchesSender = (col: string, senderParam: string, ccParam: string): string => `(
+  regexp_replace(coalesce(${col}, ''), '\\D', '', 'g') = ${senderParam}::text
+  OR (length(regexp_replace(coalesce(${col}, ''), '\\D', '', 'g')) = 10
+      AND ${ccParam}::text || regexp_replace(coalesce(${col}, ''), '\\D', '', 'g') = ${senderParam})
+  OR (regexp_replace(coalesce(${col}, ''), '\\D', '', 'g') ~ '^0[0-9]{10}$'
+      AND ${ccParam}::text || substr(regexp_replace(coalesce(${col}, ''), '\\D', '', 'g'), 2) = ${senderParam})
+)`;
 
-const findPatientReport = async (
+/** Optional UHID typed by the user only narrows results among patients registered to the sender's phone. */
+const uhidFilter = (text: string): string | null => {
+  const q = text.trim().toUpperCase();
+  return /^[A-Z0-9-]{3,40}$/.test(q) && /[A-Z]/.test(q) ? q : null;
+};
+
+const findSenderFinalReport = async (
   tenantId: string,
-  lookup: string
-): Promise<{ orderId: string; orderNumber: string; patientName: string } | null> => {
+  senderDigits: string,
+  text: string
+): Promise<{ orderId: string; orderNumber: string } | null> => {
   if (!env.databaseUrl) return null;
-  const q = normalizeLookup(lookup);
-  const byPhone = q.replace(/\D/g, "");
+  await ensureReportSecuritySchema();
   const result = await db.query(
-    `SELECT o.id AS order_id, o.order_number, p.name AS patient_name
+    `SELECT o.id AS order_id, o.order_number
      FROM order_bookings o
-     JOIN patients p ON p.id = o.patient_id
+     JOIN patients p ON p.id = o.patient_id AND p.tenant_id = o.tenant_id
      JOIN order_reports r ON r.tenant_id = o.tenant_id AND r.order_id = o.id
      WHERE o.tenant_id = $1
-       AND (
-         p.phone = $2 OR p.phone = $3 OR p.uhid = $4 OR p.patient_code = $4
-       )
+       AND o.status = 'COMPLETED'
+       AND r.is_preliminary = FALSE
+       AND ${phoneMatchesSender("p.phone", "$2", "$3")}
+       AND ($4::text IS NULL OR p.uhid = $4 OR p.patient_code = $4)
      ORDER BY r.created_at DESC
      LIMIT 1`,
-    [tenantId, q, byPhone.length >= 10 ? `+${byPhone}` : q, q.toUpperCase()]
+    [tenantId, senderDigits, whatsappDefaultCountryCode(), uhidFilter(text)]
   );
   const row = result.rows[0];
   if (!row) return null;
-  return {
-    orderId: row.order_id as string,
-    orderNumber: row.order_number as string,
-    patientName: row.patient_name as string
-  };
+  return { orderId: row.order_id as string, orderNumber: row.order_number as string };
 };
 
-const findLatestOrderStatus = async (
+const findSenderLatestOrderStatus = async (
   tenantId: string,
-  lookup: string
+  senderDigits: string,
+  text: string
 ): Promise<{ orderNumber: string; status: string; samples: string[]; trackUrl: string | null } | null> => {
   if (!env.databaseUrl) return null;
-  const q = normalizeLookup(lookup);
-  const byPhone = q.replace(/\D/g, "");
   const orderRow = await db.query(
     `SELECT o.id, o.order_number, o.status, o.collection_type
      FROM order_bookings o
-     JOIN patients p ON p.id = o.patient_id
+     JOIN patients p ON p.id = o.patient_id AND p.tenant_id = o.tenant_id
      WHERE o.tenant_id = $1
-       AND (p.phone = $2 OR p.phone = $3 OR p.uhid = $4 OR p.patient_code = $4)
+       AND ${phoneMatchesSender("p.phone", "$2", "$3")}
+       AND ($4::text IS NULL OR p.uhid = $4 OR p.patient_code = $4)
      ORDER BY o.created_at DESC
      LIMIT 1`,
-    [tenantId, q, byPhone.length >= 10 ? `+${byPhone}` : q, q.toUpperCase()]
+    [tenantId, senderDigits, whatsappDefaultCountryCode(), uhidFilter(text)]
   );
   const order = orderRow.rows[0];
   if (!order) return null;
 
   const samples = await db.query(
-    `SELECT barcode, status FROM samples WHERE tenant_id = $1 AND order_id = $2 ORDER BY created_at ASC`,
+    `SELECT sample_type, status FROM samples WHERE tenant_id = $1 AND order_id = $2 ORDER BY created_at ASC`,
     [tenantId, order.id]
   );
 
@@ -89,64 +106,98 @@ const findLatestOrderStatus = async (
   return {
     orderNumber: order.order_number as string,
     status: order.status as string,
-    samples: samples.rows.map((s) => `${s.barcode}: ${s.status}`),
+    samples: samples.rows.map((s) => `${s.sample_type}: ${s.status}`),
     trackUrl
   };
 };
 
+const parsePreferredTime = (raw: string): string | null => {
+  if (!raw) return null;
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+};
+
 const bookHomeCollection = async (
   tenantId: string,
-  phone: string,
+  senderDigits: string,
   ctx: Record<string, unknown>
 ): Promise<string> => {
-  const address = String(ctx.address ?? "").trim();
-  const preferredTime = String(ctx.preferredTime ?? "").trim();
-  const testsRaw = String(ctx.tests ?? "").trim();
+  const address = String(ctx.address ?? "").trim().slice(0, 500);
+  const preferredTimeText = String(ctx.preferredTime ?? "").trim().slice(0, 100);
+  const testsRaw = String(ctx.tests ?? "").trim().slice(0, 300);
+  const cc = whatsappDefaultCountryCode();
 
-  const { tests } = await ordersService.listCatalog(tenantId);
-  const matched = tests.filter((t) => {
-    const needle = testsRaw.toLowerCase();
-    return t.name.toLowerCase().includes(needle) || (t.code?.toLowerCase().includes(needle) ?? false);
-  });
-
-  const testItems =
-    matched.length > 0
-      ? matched.slice(0, 5).map((t) => ({ itemType: "TEST" as const, testId: t.id, quantity: 1 }))
-      : tests.slice(0, 1).map((t) => ({ itemType: "TEST" as const, testId: t.id, quantity: 1 }));
-
-  const { patient } = await patientsRepository.createOrFind(tenantId, {
-    name: `WhatsApp Patient ${phone.slice(-4)}`,
-    phone: phone.startsWith("+") ? phone : `+${phone.replace(/\D/g, "")}`,
-    mobile: phone.replace(/\D/g, "")
-  });
-
-  const booked = await ordersService.book(tenantId, env.analyzerSystemUserId, {
-    patientId: patient.id,
-    collectionType: "HOME_COLLECTION",
-    items: testItems,
-    referredDoctor: "WhatsApp Bot"
-  });
-
-  if (env.databaseUrl && address) {
-    await db.query(
-      `UPDATE order_bookings
-       SET collection_address = $3,
-           collection_notes = $4,
-           preferred_collection_time = CASE WHEN $5::text <> '' THEN $5::timestamptz ELSE NULL END,
-           updated_at = NOW()
-       WHERE tenant_id = $1 AND id = $2`,
-      [
-        tenantId,
-        booked.order.id,
-        address,
-        testsRaw || null,
-        preferredTime ? new Date(preferredTime).toISOString() : ""
-      ]
-    );
+  const recent = await db.query(
+    `SELECT COUNT(*)::int AS c
+     FROM order_bookings o
+     JOIN patients p ON p.id = o.patient_id AND p.tenant_id = o.tenant_id
+     WHERE o.tenant_id = $1
+       AND o.referred_doctor = $4
+       AND o.created_at > NOW() - INTERVAL '24 hours'
+       AND ${phoneMatchesSender("p.phone", "$2", "$3")}`,
+    [tenantId, senderDigits, cc, WHATSAPP_BOOKING_SOURCE]
+  );
+  if ((recent.rows[0]?.c ?? 0) >= MAX_WHATSAPP_BOOKINGS_PER_DAY) {
+    return "You already have a home collection booked today. Please call the lab to add more bookings.";
   }
 
+  const needles = testsRaw
+    .toLowerCase()
+    .split(/[,;\n]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 2);
+  const { tests } = await ordersService.listCatalog(tenantId);
+  const matched = tests.filter((t) =>
+    needles.some((needle) => t.name.toLowerCase().includes(needle) || (t.code?.toLowerCase() === needle))
+  );
+  if (!matched.length || !address) {
+    return "We could not match those tests to our catalog. Reply *menu* to try again or call the lab to book.";
+  }
+  const testItems = matched.slice(0, 5).map((t) => ({ itemType: "TEST" as const, testId: t.id, quantity: 1 }));
+
+  // Book only for a patient registered to the sender's (Meta-verified) number; otherwise register that number.
+  const existing = await db.query(
+    `SELECT id FROM patients p
+     WHERE p.tenant_id = $1 AND ${phoneMatchesSender("p.phone", "$2", "$3")}
+     ORDER BY p.created_at ASC
+     LIMIT 1`,
+    [tenantId, senderDigits, cc]
+  );
+  let patientId = existing.rows[0]?.id as string | undefined;
+  if (!patientId) {
+    const { patient } = await patientsRepository.createOrFind(tenantId, {
+      name: `WhatsApp Patient ${senderDigits.slice(-4)}`,
+      phone: `+${senderDigits}`,
+      mobile: `+${senderDigits}`
+    });
+    patientId = patient.id;
+  }
+
+  const booked = await ordersService.book(tenantId, env.analyzerSystemUserId, {
+    patientId,
+    collectionType: "HOME_COLLECTION",
+    items: testItems,
+    referredDoctor: WHATSAPP_BOOKING_SOURCE
+  });
+
+  await db.query(
+    `UPDATE order_bookings
+     SET collection_address = $3,
+         collection_notes = $4,
+         preferred_collection_time = $5::timestamptz,
+         updated_at = NOW()
+     WHERE tenant_id = $1 AND id = $2`,
+    [
+      tenantId,
+      booked.order.id,
+      address,
+      [testsRaw, preferredTimeText ? `Preferred: ${preferredTimeText}` : ""].filter(Boolean).join(" | ") || null,
+      parsePreferredTime(preferredTimeText)
+    ]
+  );
+
   const trackUrl = `${env.publicVerifyBaseUrl.replace(/\/verify.*$/, "")}/track-phleb/${booked.order.id}`;
-  return `✅ Home collection booked!\nBooking: ${booked.order.orderNumber}\nTests: ${testItems.length} panel(s)\nAddress: ${address}\nPreferred: ${preferredTime || "ASAP"}\n\nTrack phlebotomist live:\n${trackUrl}`;
+  return `✅ Home collection booked!\nBooking: ${booked.order.orderNumber}\nTests: ${testItems.length} test(s)\nAddress: ${address}\nPreferred: ${preferredTimeText || "ASAP"}\n\nTrack phlebotomist live:\n${trackUrl}`;
 };
 
 export const whatsappBotService = {
@@ -156,6 +207,7 @@ export const whatsappBotService = {
       entry?: Array<{
         changes?: Array<{
           value?: {
+            metadata?: { phone_number_id?: string };
             messages?: Array<{
               from: string;
               id: string;
@@ -168,17 +220,19 @@ export const whatsappBotService = {
       }>;
     };
 
-    for (const entry of b.entry ?? []) {
+    for (const entry of b?.entry ?? []) {
       for (const change of entry.changes ?? []) {
+        const phoneNumberId = change.value?.metadata?.phone_number_id;
         for (const msg of change.value?.messages ?? []) {
+          if (typeof msg?.from !== "string") continue;
+          const base = { from: msg.from, messageId: msg.id, ...(phoneNumberId ? { phoneNumberId } : {}) };
           if (msg.type === "text" && msg.text?.body) {
-            messages.push({ from: msg.from, messageId: msg.id, type: "text", text: msg.text.body });
+            messages.push({ ...base, type: "text", text: msg.text.body.slice(0, 1000) });
           } else if (msg.type === "interactive") {
             const btn = msg.interactive?.button_reply ?? msg.interactive?.list_reply;
             if (btn) {
               messages.push({
-                from: msg.from,
-                messageId: msg.id,
+                ...base,
                 type: "interactive",
                 buttonId: btn.id,
                 buttonTitle: btn.title,
@@ -194,51 +248,96 @@ export const whatsappBotService = {
 
   async handleIncoming(msg: IncomingWhatsAppMessage): Promise<void> {
     const phone = msg.from.replace(/\D/g, "");
-    const tenantId = defaultTenant();
-    let session =
-      (await whatsappSessionRepository.get(phone)) ??
-      (await whatsappSessionRepository.reset(phone, tenantId));
+    const tenantId = resolveWhatsAppTenant(msg.phoneNumberId);
+    if (!tenantId || phone.length < 8) {
+      logger.warn({ phoneNumberId: msg.phoneNumberId }, "WhatsApp message for unmapped business number ignored");
+      return;
+    }
+    const existing = await whatsappSessionRepository.get(phone);
+    const session =
+      existing && existing.tenantId === tenantId ? existing : await whatsappSessionRepository.reset(phone, tenantId);
 
     const replies: OutboundWhatsAppMessage[] = [];
     const text = (msg.text ?? msg.buttonTitle ?? "").trim();
     const buttonId = msg.buttonId ?? "";
 
-    if (buttonId === "download_report" || text.toLowerCase() === "menu") {
-      session.state = "REPORT_LOOKUP";
+    if (buttonId === "download_report") {
+      session.state = "MENU";
       session.context = {};
-      replies.push({ kind: "text", body: "Please enter your UHID or registered mobile number to download your report." });
+      replies.push(...(await this.sendSenderReport(session, "")));
     } else if (buttonId === "book_home") {
       session.state = "BOOK_ADDRESS";
       session.context = {};
       replies.push({ kind: "text", body: "🏠 Home Collection\n\nPlease send your full collection address (pin code included)." });
     } else if (buttonId === "track_sample") {
-      session.state = "TRACK_LOOKUP";
+      session.state = "MENU";
       session.context = {};
-      replies.push({ kind: "text", body: "Please enter your UHID or mobile number to track sample status." });
+      replies.push(...(await this.sendSenderStatus(session, "")));
     } else {
-      replies.push(...(await this.handleState(session, text, buttonId)));
+      replies.push(...(await this.handleState(session, text)));
     }
 
     await whatsappSessionRepository.upsert(session);
 
     for (const reply of replies) {
       try {
-        await whatsappCloudService.send(phone, reply);
+        await whatsappCloudService.send(phone, reply, msg.phoneNumberId);
       } catch (err) {
-        logger.error({ err, phone }, "WhatsApp outbound failed");
+        logger.error({ err }, "WhatsApp outbound failed");
       }
     }
   },
 
-  async handleState(
-    session: WhatsAppSession,
-    text: string,
-    buttonId: string
-  ): Promise<OutboundWhatsAppMessage[]> {
+  /** Reports are only ever sent back to the WhatsApp number registered on the patient record. */
+  async sendSenderReport(session: WhatsAppSession, text: string): Promise<OutboundWhatsAppMessage[]> {
+    const replies: OutboundWhatsAppMessage[] = [];
+    const report = await findSenderFinalReport(session.tenantId, session.phone, text);
+    if (!report) {
+      replies.push({
+        kind: "text",
+        body: "No final report is available for this WhatsApp number. Reports are sent only to the mobile number registered at the lab. Reply *menu* for options."
+      });
+      return replies;
+    }
+    try {
+      const { encrypted, fileName } = await nablPdfEngine.getEncryptedFile(session.tenantId, report.orderId, {
+        finalOnly: true
+      });
+      replies.push({
+        kind: "document",
+        caption: `Your report (${report.orderNumber})`,
+        filename: fileName,
+        pdfBuffer: decryptReportBuffer(encrypted)
+      });
+    } catch {
+      replies.push({
+        kind: "text",
+        body: `Report for ${report.orderNumber} is being prepared. Please try again shortly or visit the lab.`
+      });
+    }
+    replies.push(mainMenuMessage());
+    return replies;
+  },
+
+  async sendSenderStatus(session: WhatsAppSession, text: string): Promise<OutboundWhatsAppMessage[]> {
+    const status = await findSenderLatestOrderStatus(session.tenantId, session.phone, text);
+    if (!status) {
+      return [{ kind: "text", body: "No booking found for this WhatsApp number. Reply *menu* to start over." }];
+    }
+    const sampleLines = status.samples.length ? status.samples.join("\n") : "No samples yet";
+    let body = `📍 *Sample Status*\nBooking: ${status.orderNumber}\nOrder: ${status.status}\n\n${sampleLines}`;
+    if (status.trackUrl) {
+      body += `\n\n🚗 Live phlebotomist tracking:\n${status.trackUrl}`;
+    }
+    return [{ kind: "text", body }, mainMenuMessage()];
+  },
+
+  async handleState(session: WhatsAppSession, text: string): Promise<OutboundWhatsAppMessage[]> {
     const replies: OutboundWhatsAppMessage[] = [];
     const tenantId = session.tenantId;
+    const lower = text.toLowerCase();
 
-    if (text.toLowerCase() === "hi" || text.toLowerCase() === "hello" || text.toLowerCase() === "menu") {
+    if (lower === "hi" || lower === "hello" || lower === "menu") {
       session.state = "MENU";
       session.context = {};
       replies.push(mainMenuMessage());
@@ -246,38 +345,21 @@ export const whatsappBotService = {
     }
 
     switch (session.state as WhatsAppSessionState) {
+      // Legacy states: an optional UHID only narrows among the sender's own records.
       case "REPORT_LOOKUP": {
-        const report = await findPatientReport(tenantId, text);
-        if (!report) {
-          replies.push({
-            kind: "text",
-            body: "No verified report found for that UHID/mobile. Reply *menu* to try again."
-          });
-          session.state = "MENU";
-          break;
-        }
-        try {
-          const { encrypted, fileName } = await nablPdfEngine.getEncryptedFile(tenantId, report.orderId);
-          const pdf = decryptReportBuffer(encrypted);
-          replies.push({
-            kind: "document",
-            caption: `Report for ${report.patientName} (${report.orderNumber})`,
-            filename: fileName,
-            pdfBuffer: pdf
-          });
-        } catch {
-          replies.push({
-            kind: "text",
-            body: `Report for ${report.orderNumber} is being prepared. Please try again shortly or visit the lab.`
-          });
-        }
         session.state = "MENU";
-        replies.push(mainMenuMessage());
+        replies.push(...(await this.sendSenderReport(session, text)));
+        break;
+      }
+
+      case "TRACK_LOOKUP": {
+        session.state = "MENU";
+        replies.push(...(await this.sendSenderStatus(session, text)));
         break;
       }
 
       case "BOOK_ADDRESS": {
-        session.context.address = text;
+        session.context.address = text.slice(0, 500);
         session.state = "BOOK_TIME";
         replies.push({
           kind: "text",
@@ -287,7 +369,7 @@ export const whatsappBotService = {
       }
 
       case "BOOK_TIME": {
-        session.context.preferredTime = text;
+        session.context.preferredTime = text.slice(0, 100);
         session.state = "BOOK_TESTS";
         replies.push({
           kind: "text",
@@ -297,7 +379,7 @@ export const whatsappBotService = {
       }
 
       case "BOOK_TESTS": {
-        session.context.tests = text;
+        session.context.tests = text.slice(0, 300);
         try {
           const confirmation = await bookHomeCollection(tenantId, session.phone, session.context);
           replies.push({ kind: "text", body: confirmation });
@@ -311,30 +393,11 @@ export const whatsappBotService = {
         break;
       }
 
-      case "TRACK_LOOKUP": {
-        const status = await findLatestOrderStatus(tenantId, text);
-        if (!status) {
-          replies.push({ kind: "text", body: "No booking found. Reply *menu* to start over." });
-          session.state = "MENU";
-          break;
-        }
-        const sampleLines = status.samples.length ? status.samples.join("\n") : "No samples yet";
-        let body = `📍 *Sample Status*\nBooking: ${status.orderNumber}\nOrder: ${status.status}\n\n${sampleLines}`;
-        if (status.trackUrl) {
-          body += `\n\n🚗 Live phlebotomist tracking:\n${status.trackUrl}`;
-        }
-        replies.push({ kind: "text", body });
-        session.state = "MENU";
-        replies.push(mainMenuMessage());
-        break;
-      }
-
       default:
         session.state = "MENU";
         replies.push(mainMenuMessage());
     }
 
-    void buttonId;
     return replies;
   },
 

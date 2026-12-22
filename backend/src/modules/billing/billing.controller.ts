@@ -4,6 +4,7 @@ import { HTTP_STATUS } from "../../common/constants/httpStatus";
 import { UserRole } from "../auth/auth.types";
 import { billingService } from "./billing.service";
 import { cashierService } from "../cashier/cashier.service";
+import { idempotencyKeyOf } from "../cashier/cashier.controller";
 import { routeParam } from "../../common/http/routeParam";
 
 const ok = <T>(res: Response, data: T, status: number = HTTP_STATUS.OK): void => {
@@ -27,7 +28,6 @@ export const createInvoice = async (req: Request, res: Response, next: NextFunct
       };
       items?: Array<{ itemType: "TEST" | "PACKAGE"; testId?: string; packageId?: string; quantity?: number }>;
       discountMinor?: number;
-      taxRatePercent?: number;
       taxExempt?: boolean;
       referredDoctor?: string | null;
       referralDoctorId?: string | null;
@@ -42,6 +42,8 @@ export const createInvoice = async (req: Request, res: Response, next: NextFunct
       }>;
     };
 
+    const ctx = { permissions: req.authUser.permissions ?? [], idempotencyKey: idempotencyKeyOf(req) };
+
     if (body.orderId) {
       const result = await billingService.createInvoice(
         req.tenantId,
@@ -50,14 +52,14 @@ export const createInvoice = async (req: Request, res: Response, next: NextFunct
         {
           orderId: body.orderId,
           ...(body.discountMinor !== undefined ? { discountMinor: body.discountMinor } : {}),
-          ...(body.taxRatePercent !== undefined ? { taxRatePercent: body.taxRatePercent } : {}),
           ...(body.taxExempt !== undefined ? { taxExempt: body.taxExempt } : {}),
           ...(body.patientGstin !== undefined ? { patientGstin: body.patientGstin } : {}),
           ...(body.interstate !== undefined ? { interstate: body.interstate } : {}),
           ...(body.payments !== undefined ? { payments: body.payments } : {}),
           ...(body.referredDoctor !== undefined ? { referredDoctor: body.referredDoctor } : {}),
           ...(body.referralDoctorId !== undefined ? { referralDoctorId: body.referralDoctorId } : {})
-        }
+        },
+        ctx
       );
       ok(res, result, HTTP_STATUS.CREATED);
       return;
@@ -76,12 +78,12 @@ export const createInvoice = async (req: Request, res: Response, next: NextFunct
         ...(body.patientId !== undefined ? { patientId: body.patientId } : {}),
         ...(body.patient !== undefined ? { patient: body.patient } : {}),
         ...(body.discountMinor !== undefined ? { discountMinor: body.discountMinor } : {}),
-        ...(body.taxRatePercent !== undefined ? { taxRatePercent: body.taxRatePercent } : {}),
         ...(body.taxExempt !== undefined ? { taxExempt: body.taxExempt } : {}),
         ...(body.referredDoctor !== undefined ? { referredDoctor: body.referredDoctor } : {}),
         ...(body.referralDoctorId !== undefined ? { referralDoctorId: body.referralDoctorId } : {}),
         ...(body.payments !== undefined ? { payments: body.payments } : {})
-      }
+      },
+      ctx
     );
     ok(res, result, HTTP_STATUS.CREATED);
   } catch (err) {
@@ -98,7 +100,8 @@ export const approveDiscount = async (req: Request, res: Response, next: NextFun
       req.tenantId,
       req.authUser.userId,
       req.authUser.role as UserRole,
-      routeParam(req.params.orderId)!
+      routeParam(req.params.orderId)!,
+      { permissions: req.authUser.permissions ?? [] }
     );
     ok(res, result);
   } catch (err) {
@@ -109,7 +112,7 @@ export const approveDiscount = async (req: Request, res: Response, next: NextFun
 export const queue = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     if (!req.tenantId) throw new AppError("Tenant required", HTTP_STATUS.BAD_REQUEST, "TENANT_REQUIRED");
-    const orders = await cashierService.listUnpaidOrders(req.tenantId, (req.authUser?.role as UserRole) ?? "LAB_MANAGER");
+    const orders = await cashierService.listUnpaidOrders(req.tenantId);
     ok(res, { orders });
   } catch (err) {
     next(err);

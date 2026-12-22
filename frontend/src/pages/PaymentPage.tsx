@@ -1,4 +1,5 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   InvoiceDto,
   ManualPaymentMethod,
@@ -7,18 +8,30 @@ import {
 } from "../modules/payment/payment.service";
 import { RefundDto, refundApi } from "../modules/payment/refund.service";
 import { useTenant } from "../modules/tenant/tenant.context";
+import { useAuth } from "../modules/auth/auth.context";
+import { billingApi } from "../features/billing/billing.service";
 import { NumberField } from "../components/NumberField";
 
 type PayMode = "manual" | "online";
+type InvoiceSource = "order" | "adhoc";
 
 const formatMoney = (n: number): string =>
   new Intl.NumberFormat(undefined, { style: "currency", currency: "INR" }).format(n);
 
+const apiErrorMessage = (err: unknown, fallback: string): string => {
+  const message = (err as { response?: { data?: { message?: unknown } } })?.response?.data?.message;
+  return typeof message === "string" && message ? message : fallback;
+};
+
 export const PaymentPage = (): JSX.Element => {
   const { hasFeature } = useTenant();
+  const { hasPermission } = useAuth();
   const refundsEnabled = hasFeature("refunds");
-  const [patientId, setPatientId] = useState<string>("PAT-001");
-  const [totalAmount, setTotalAmount] = useState<number>(1200);
+  const canAdHocInvoice = hasPermission("DISCOUNT_APPROVE_HIGH");
+  const [invoiceSource, setInvoiceSource] = useState<InvoiceSource>("order");
+  const [orderId, setOrderId] = useState<string>("");
+  const [patientId, setPatientId] = useState<string>("");
+  const [totalAmount, setTotalAmount] = useState<number>(0);
   const [invoiceIdInput, setInvoiceIdInput] = useState<string>("");
   const [invoice, setInvoice] = useState<InvoiceDto | null>(null);
   const [history, setHistory] = useState<PaymentTransactionDto[]>([]);
@@ -36,6 +49,27 @@ export const PaymentPage = (): JSX.Element => {
   const [status, setStatus] = useState<string>("");
   const [error, setError] = useState<string>("");
   const [busy, setBusy] = useState(false);
+
+  const { data: billableOrders = [], isLoading: ordersLoading } = useQuery({
+    queryKey: ["payment-billable-orders"],
+    queryFn: () => billingApi.queue(),
+    select: (orders) =>
+      orders.filter((o) => o.collectionType !== "B2B_FRANCHISEE" && o.netAmountMinor > 0)
+  });
+
+  /** One Idempotency-Key per user action: reused while the same request is retried, released on success. */
+  const actionKeys = useRef(new Map<string, { fingerprint: string; key: string }>());
+  const keyFor = (action: string, payload: unknown): string => {
+    const fingerprint = JSON.stringify(payload);
+    const pending = actionKeys.current.get(action);
+    if (pending && pending.fingerprint === fingerprint) return pending.key;
+    const key = crypto.randomUUID();
+    actionKeys.current.set(action, { fingerprint, key });
+    return key;
+  };
+  const releaseKey = (action: string): void => {
+    actionKeys.current.delete(action);
+  };
 
   const syncInvoice = async (invoiceId: string): Promise<void> => {
     const [invoiceData, historyData, refundData] = await Promise.all([
@@ -55,14 +89,27 @@ export const PaymentPage = (): JSX.Element => {
     event.preventDefault();
     setError("");
     setStatus("");
+    const useOrder = invoiceSource === "order" || !canAdHocInvoice;
+    if (useOrder && !orderId.trim()) {
+      setError("Select an order to invoice.");
+      return;
+    }
+    if (!useOrder && (!patientId.trim() || totalAmount <= 0)) {
+      setError("Patient ID and a positive total are required.");
+      return;
+    }
+    const payload = useOrder
+      ? { orderId: orderId.trim() }
+      : { patientId: patientId.trim(), totalAmount };
     setBusy(true);
     try {
-      const data = await paymentApi.createInvoice({ patientId, totalAmount });
+      const data = await paymentApi.createInvoice(payload, keyFor("createInvoice", payload));
+      releaseKey("createInvoice");
       setInvoiceIdInput(data.invoice.id);
       await syncInvoice(data.invoice.id);
       setStatus("Invoice created.");
-    } catch {
-      setError("Unable to create invoice");
+    } catch (err) {
+      setError(apiErrorMessage(err, "Unable to create invoice"));
     } finally {
       setBusy(false);
     }
@@ -93,7 +140,9 @@ export const PaymentPage = (): JSX.Element => {
     setBusy(true);
     try {
       if (payMode === "online") {
-        const data = await paymentApi.createPaymentOrder({ invoiceId: invoice.id, amount: payAmount });
+        const orderPayload = { invoiceId: invoice.id, amount: payAmount };
+        const data = await paymentApi.createPaymentOrder(orderPayload, keyFor("createPaymentOrder", orderPayload));
+        releaseKey("createPaymentOrder");
         setGatewayOrderId(data.gatewayOrderId);
         setClientSecret(data.clientSecret);
         setPaymentIntentId(data.gatewayOrderId);
@@ -102,17 +151,19 @@ export const PaymentPage = (): JSX.Element => {
         return;
       }
 
-      await paymentApi.addPayment({
+      const paymentPayload = {
         invoiceId: invoice.id,
         amount: payAmount,
         method,
         ...(transactionReference ? { transactionReference } : {})
-      });
+      };
+      await paymentApi.addPayment(paymentPayload, keyFor("addPayment", paymentPayload));
+      releaseKey("addPayment");
       await syncInvoice(invoice.id);
       setTransactionReference("");
       setStatus("Payment recorded.");
-    } catch {
-      setError("Unable to process payment");
+    } catch (err) {
+      setError(apiErrorMessage(err, "Unable to process payment"));
     } finally {
       setBusy(false);
     }
@@ -126,7 +177,9 @@ export const PaymentPage = (): JSX.Element => {
     }
     setBusy(true);
     try {
-      const data = await paymentApi.verify({ gatewayOrderId, paymentIntentId });
+      const verifyPayload = { gatewayOrderId, paymentIntentId };
+      const data = await paymentApi.verify(verifyPayload, keyFor("verify", verifyPayload));
+      releaseKey("verify");
       setStatus(data.status === "SUCCESS" ? "Online payment verified." : "Gateway reported failure.");
       await syncInvoice(invoice.id);
     } catch {
@@ -154,11 +207,13 @@ export const PaymentPage = (): JSX.Element => {
     }
     setBusy(true);
     try {
-      await refundApi.createRefund({
+      const refundPayload = {
         transactionId: refundTxId.trim(),
         amount: refundAmount,
         ...(refundReason.trim() ? { reason: refundReason.trim() } : {})
-      });
+      };
+      await refundApi.createRefund(refundPayload, keyFor("createRefund", refundPayload));
+      releaseKey("createRefund");
       setRefundReason("");
       setStatus("Refund issued.");
       await syncInvoice(invoice.id);
@@ -181,20 +236,56 @@ export const PaymentPage = (): JSX.Element => {
       <div className="card">
         <h2 className="card-title">New invoice</h2>
         <form className="form-grid" onSubmit={createInvoice}>
-          <label className="form-label">
-            Patient ID
-            <input value={patientId} onChange={(e) => setPatientId(e.target.value)} required />
-          </label>
-          <label className="form-label">
-            Total bill (INR)
-            <NumberField
-              value={totalAmount}
-              onValueChange={setTotalAmount}
-              min={1}
-              step={0.01}
-              required
-            />
-          </label>
+          {canAdHocInvoice ? (
+            <label className="form-label">
+              Invoice for
+              <select value={invoiceSource} onChange={(e) => setInvoiceSource(e.target.value as InvoiceSource)}>
+                <option value="order">Order (total from order)</option>
+                <option value="adhoc">Ad-hoc amount (approver)</option>
+              </select>
+            </label>
+          ) : null}
+          {invoiceSource === "order" || !canAdHocInvoice ? (
+            <>
+              <label className="form-label">
+                Order
+                <select value={orderId} onChange={(e) => setOrderId(e.target.value)} disabled={ordersLoading}>
+                  <option value="">{ordersLoading ? "Loading orders…" : "Select an order"}</option>
+                  {billableOrders.map((o) => (
+                    <option key={o.orderId} value={o.orderId}>
+                      {o.orderNumber} · {o.patientName} · {formatMoney(o.netAmountMinor / 100)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="form-label">
+                Or order ID
+                <input value={orderId} onChange={(e) => setOrderId(e.target.value)} className="mono" placeholder="Order UUID" />
+              </label>
+              {!canAdHocInvoice ? (
+                <p className="text-muted" style={{ gridColumn: "1 / -1", fontSize: 13 }}>
+                  The invoice total is taken from the order. Free-typed totals need discount-approval rights.
+                </p>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <label className="form-label">
+                Patient ID
+                <input value={patientId} onChange={(e) => setPatientId(e.target.value)} required />
+              </label>
+              <label className="form-label">
+                Total bill (INR)
+                <NumberField
+                  value={totalAmount}
+                  onValueChange={setTotalAmount}
+                  min={1}
+                  step={0.01}
+                  required
+                />
+              </label>
+            </>
+          )}
           <div className="form-actions">
             <button type="submit" className="btn btn-primary" disabled={busy}>
               {busy ? "Creating…" : "Create invoice"}

@@ -34,12 +34,11 @@ export const register = async (req: Request, res: Response, next: NextFunction):
       entityId: result.user.id,
       metadata: { email: result.user.email, role: result.user.role }
     });
-    // Do not return refresh token in JSON when cookie is set (still include for API clients that opt-in)
+    // Refresh token travels only in the HttpOnly cookie (never readable by page scripts).
     res.status(HTTP_STATUS.CREATED).json({
       user: result.user,
       accessToken: result.accessToken,
-      accessExpiresIn: result.accessExpiresIn,
-      refreshToken: result.refreshToken
+      accessExpiresIn: result.accessExpiresIn
     });
   } catch (error) {
     next(error);
@@ -51,7 +50,23 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
     if (!req.tenantId) {
       throw new AppError("Tenant context missing", HTTP_STATUS.BAD_REQUEST, "TENANT_REQUIRED");
     }
-    const result = await loginUser({ ...req.body, tenantId: req.tenantId });
+    const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+    let result;
+    try {
+      result = await loginUser({ email: req.body?.email, password: req.body?.password, tenantId: req.tenantId });
+    } catch (loginError) {
+      if (loginError instanceof AppError && loginError.code === "INVALID_CREDENTIALS") {
+        auditService.log({
+          userId: null,
+          tenantId: req.tenantId,
+          action: "LOGIN_FAILED",
+          entity: "User",
+          entityId: null,
+          metadata: { email }
+        });
+      }
+      throw loginError;
+    }
     setRefreshTokenCookie(res, result.refreshToken);
     auditService.log({
       userId: result.user.id,
@@ -64,8 +79,7 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
     res.status(HTTP_STATUS.OK).json({
       user: result.user,
       accessToken: result.accessToken,
-      accessExpiresIn: result.accessExpiresIn,
-      refreshToken: result.refreshToken
+      accessExpiresIn: result.accessExpiresIn
     });
   } catch (error) {
     next(error);
@@ -82,8 +96,7 @@ export const refresh = async (req: Request, res: Response, next: NextFunction): 
     setRefreshTokenCookie(res, tokens.refreshToken);
     res.status(HTTP_STATUS.OK).json({
       accessToken: tokens.accessToken,
-      accessExpiresIn: tokens.accessExpiresIn,
-      refreshToken: tokens.refreshToken
+      accessExpiresIn: tokens.accessExpiresIn
     });
   } catch (error) {
     next(error);

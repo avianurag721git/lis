@@ -79,13 +79,6 @@ export const OnboardingWizard = (): JSX.Element => {
       void qc.invalidateQueries({ queryKey: ["saas-subscriptions"] });
       void qc.invalidateQueries({ queryKey: ["saas-system-health"] });
       setDone(true);
-
-      // If called by an unauthenticated user on public sign-up, log them in automatically
-      if (!isSuperAdmin) {
-        tenantService.setTenantId(result.tenant.id);
-        tokenService.setTokens({ accessToken: result.accessToken, refreshToken: result.refreshToken });
-        setTimeout(() => navigate("/"), 1500);
-      }
     } catch (err: unknown) {
       const axiosErr = err as { response?: { data?: { message?: string } }; message?: string };
       const serverMessage =

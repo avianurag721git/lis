@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { io, Socket } from "socket.io-client";
 import { MapPin, Navigation, Radio } from "lucide-react";
-import { env } from "../../utils/env";
+import { connectRealtime, requestedRealtimeTenant } from "../../services/realtime";
 import { useTenant } from "../../modules/tenant/tenant.context";
 import { logisticsApi, HomeCollectionTrip } from "./logistics.service";
 import { LiveTrackingMap, MapPoint } from "./LiveTrackingMap";
@@ -24,8 +23,7 @@ export const PhlebotomistLiveTracker = (): JSX.Element => {
 
   useEffect(() => {
     if (!tenantId) return;
-    const socket: Socket = io(env.apiUrl, { transports: ["websocket", "polling"] });
-    socket.emit("join-trip-ops", tenantId);
+    const socket = connectRealtime((s) => s.emit("join-trip-ops", requestedRealtimeTenant()));
 
     socket.on("trip:location", (payload: { data?: { bookingId?: string; tripId?: string; latitude: number; longitude: number; etaMinutes: number | null; distanceKm: number | null } }) => {
       const data = payload.data;

@@ -1,9 +1,76 @@
-import { randomUUID } from "crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "crypto";
 import Stripe from "stripe";
 import { db, DbClient } from "../../database/postgres";
 import { env } from "../../config/env";
 import { AppError } from "../../common/errors/AppError";
 import { HTTP_STATUS } from "../../common/constants/httpStatus";
+import { logger } from "../../common/logger/logger";
+import { ensureBillingSchema } from "../billing/billingSchema";
+
+const HTTP_BAD_GATEWAY = 502;
+const HTTP_SERVICE_UNAVAILABLE = 503;
+
+const readPercentEnv = (name: string, fallback: number): number => {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 && n <= 100 ? n : fallback;
+};
+
+/** Gateway + pricing configuration (read at call time so secrets can be rotated without code changes). */
+const b2bConfig = () => ({
+  razorpayKeyId: process.env.RAZORPAY_KEY_ID?.trim() ?? "",
+  razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET?.trim() ?? "",
+  razorpayWebhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET?.trim() ?? "",
+  stripeWalletWebhookSecret: process.env.B2B_STRIPE_WEBHOOK_SECRET?.trim() || env.stripeWebhookSecret,
+  /** Wholesale price as % of retail when neither a franchisee rate nor tests.b2b_price_minor is set. */
+  defaultWholesalePercent: readPercentEnv("B2B_DEFAULT_WHOLESALE_PERCENT", 70),
+  /** Rate-card floor as % of retail; prices below it are rejected as below cost. */
+  minPricePercentOfRetail: readPercentEnv("B2B_MIN_PRICE_PERCENT_OF_RETAIL", 30)
+});
+
+const wholesaleFallback = (retailMinor: number): number =>
+  Math.round((retailMinor * b2bConfig().defaultWholesalePercent) / 100);
+
+const razorpayRequest = async <T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> => {
+  const { razorpayKeyId, razorpayKeySecret } = b2bConfig();
+  if (!razorpayKeyId || !razorpayKeySecret) {
+    throw new AppError("Razorpay is not configured", HTTP_SERVICE_UNAVAILABLE, "RAZORPAY_NOT_CONFIGURED");
+  }
+  const res = await fetch(`https://api.razorpay.com/v1${path}`, {
+    method,
+    headers: {
+      Authorization: `Basic ${Buffer.from(`${razorpayKeyId}:${razorpayKeySecret}`).toString("base64")}`,
+      "Content-Type": "application/json"
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(15_000)
+  });
+  if (!res.ok) {
+    logger.error({ status: res.status, path }, "Razorpay API request failed");
+    throw new AppError("Payment gateway request failed", HTTP_BAD_GATEWAY, "GATEWAY_ERROR");
+  }
+  return (await res.json()) as T;
+};
+
+/** Constant-time check of Razorpay's X-Razorpay-Signature (hex HMAC-SHA256 of the raw body). */
+export const verifyRazorpaySignature = (rawBody: Buffer, signature: string, secret: string): boolean => {
+  if (!secret || !signature) return false;
+  const expected = Buffer.from(createHmac("sha256", secret).update(rawBody).digest("hex"), "utf8");
+  const given = Buffer.from(signature.trim(), "utf8");
+  return expected.length === given.length && timingSafeEqual(expected, given);
+};
+
+type RechargeRow = {
+  id: string;
+  tenant_id: string;
+  franchisee_id: string;
+  gateway: "STRIPE" | "RAZORPAY" | "DEV";
+  provider_order_id: string;
+  amount_minor: string | number;
+  currency: string;
+  status: "CREATED" | "PAID" | "FAILED";
+};
 
 export type B2BFranchisee = {
   id: string;
@@ -66,13 +133,70 @@ const getStripe = (): Stripe => {
   return stripeClient;
 };
 
-export const b2bService = {
-  async listFranchisees(tenantId: string): Promise<B2BFranchisee[]> {
-    ensurePg();
-    const result = await db.query(
-      `SELECT * FROM b2b_franchisees WHERE tenant_id = $1 ORDER BY name ASC`,
-      [tenantId]
+const MIN_RECHARGE_MINOR = 10_000;
+const MAX_RECHARGE_MINOR = 100_000_000;
+
+const insertRecharge = async (
+  tenantId: string,
+  franchiseeId: string,
+  gateway: "STRIPE" | "RAZORPAY",
+  providerOrderId: string,
+  amountMinor: number,
+  userId: string
+): Promise<void> => {
+  await db.query(
+    `INSERT INTO b2b_wallet_recharges
+     (id, tenant_id, franchisee_id, gateway, provider_order_id, amount_minor, status, created_by_user_id)
+     VALUES ($1,$2,$3,$4,$5,$6,'CREATED',$7)`,
+    [randomUUID(), tenantId, franchiseeId, gateway, providerOrderId, amountMinor, userId]
+  );
+};
+
+/** Credit the wallet inside the caller's transaction; a repeated gateway reference is a no-op. */
+const creditWallet = async (
+  client: DbClient,
+  tenantId: string,
+  franchiseeId: string,
+  amountMinor: number,
+  gateway: string,
+  gatewayRef: string,
+  userId: string,
+  note: string
+): Promise<B2BFranchisee> => {
+  const locked = await client.query(
+    `SELECT wallet_balance_minor FROM b2b_franchisees WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+    [tenantId, franchiseeId]
+  );
+  if (!locked.rows[0]) throw new AppError("Franchisee not found", HTTP_STATUS.NOT_FOUND, "FRANCHISEE_NOT_FOUND");
+
+  const dup = await client.query(
+    `SELECT id FROM b2b_wallet_transactions WHERE tenant_id = $1 AND gateway_ref = $2 LIMIT 1`,
+    [tenantId, gatewayRef]
+  );
+  if (!dup.rows[0]) {
+    const next = Number(locked.rows[0].wallet_balance_minor) + amountMinor;
+    await client.query(
+      `UPDATE b2b_franchisees SET wallet_balance_minor = $3, updated_at = NOW() WHERE tenant_id = $1 AND id = $2`,
+      [tenantId, franchiseeId, next]
     );
+    await client.query(
+      `INSERT INTO b2b_wallet_transactions
+       (id, tenant_id, franchisee_id, type, amount_minor, balance_after_minor, gateway, gateway_ref, note, created_by_user_id)
+       VALUES ($1,$2,$3,'CREDIT',$4,$5,$6,$7,$8,$9)`,
+      [randomUUID(), tenantId, franchiseeId, amountMinor, next, gateway, gatewayRef, note, userId]
+    );
+  }
+  return mapFranchisee(
+    (await client.query(`SELECT * FROM b2b_franchisees WHERE tenant_id = $1 AND id = $2`, [tenantId, franchiseeId])).rows[0]
+  );
+};
+
+export const b2bService = {
+  async listFranchisees(tenantId: string, onlyFranchiseeId?: string): Promise<B2BFranchisee[]> {
+    ensurePg();
+    const result = onlyFranchiseeId
+      ? await db.query(`SELECT * FROM b2b_franchisees WHERE tenant_id = $1 AND id = $2`, [tenantId, onlyFranchiseeId])
+      : await db.query(`SELECT * FROM b2b_franchisees WHERE tenant_id = $1 ORDER BY name ASC`, [tenantId]);
     return result.rows.map(mapFranchisee);
   },
 
@@ -83,6 +207,45 @@ export const b2bService = {
     ).rows[0];
     if (!row) throw new AppError("Franchisee not found", HTTP_STATUS.NOT_FOUND, "FRANCHISEE_NOT_FOUND");
     return mapFranchisee(row);
+  },
+
+  async getLinkedFranchiseeId(tenantId: string, userId: string): Promise<string | null> {
+    ensurePg();
+    await ensureBillingSchema();
+    const row = (
+      await db.query(
+        `SELECT fu.franchisee_id
+         FROM b2b_franchisee_users fu
+         JOIN b2b_franchisees f ON f.id = fu.franchisee_id AND f.tenant_id = fu.tenant_id
+         WHERE fu.tenant_id = $1 AND fu.user_id = $2
+         LIMIT 1`,
+        [tenantId, userId]
+      )
+    ).rows[0];
+    return row ? String(row.franchisee_id) : null;
+  },
+
+  async linkUser(tenantId: string, franchiseeId: string, userId: string, actorUserId: string): Promise<void> {
+    ensurePg();
+    await ensureBillingSchema();
+    await this.getFranchisee(tenantId, franchiseeId);
+    await db.query(
+      `INSERT INTO b2b_franchisee_users (tenant_id, user_id, franchisee_id, created_by_user_id)
+       VALUES ($1,$2,$3,$4)
+       ON CONFLICT (tenant_id, user_id) DO UPDATE SET franchisee_id = EXCLUDED.franchisee_id,
+         created_by_user_id = EXCLUDED.created_by_user_id, created_at = NOW()`,
+      [tenantId, userId, franchiseeId, actorUserId]
+    );
+  },
+
+  async unlinkUser(tenantId: string, franchiseeId: string, userId: string): Promise<void> {
+    ensurePg();
+    await ensureBillingSchema();
+    await db.query(`DELETE FROM b2b_franchisee_users WHERE tenant_id = $1 AND franchisee_id = $2 AND user_id = $3`, [
+      tenantId,
+      franchiseeId,
+      userId
+    ]);
   },
 
   async upsertFranchisee(
@@ -139,23 +302,24 @@ export const b2bService = {
   async getRateCard(tenantId: string, franchiseeId: string): Promise<{ tests: B2BPriceRow[]; packages: B2BPriceRow[] }> {
     ensurePg();
     await this.getFranchisee(tenantId, franchiseeId);
+    const pct = b2bConfig().defaultWholesalePercent;
     const tests = await db.query(
       `SELECT t.id, t.name, t.price_minor AS retail,
-              COALESCE(bp.price_minor, ROUND(t.price_minor * 0.7)) AS wholesale
+              COALESCE(bp.price_minor, NULLIF(t.b2b_price_minor, 0), ROUND(t.price_minor * $3::numeric / 100)) AS wholesale
        FROM tests t
        LEFT JOIN b2b_prices bp ON bp.test_id = t.id AND bp.franchisee_id = $2 AND bp.tenant_id = t.tenant_id
        WHERE t.tenant_id = $1
        ORDER BY t.name`,
-      [tenantId, franchiseeId]
+      [tenantId, franchiseeId, pct]
     );
     const packages = await db.query(
       `SELECT p.id, p.name, p.price_minor AS retail,
-              COALESCE(bp.price_minor, ROUND(p.price_minor * 0.7)) AS wholesale
+              COALESCE(bp.price_minor, ROUND(p.price_minor * $3::numeric / 100)) AS wholesale
        FROM test_packages p
        LEFT JOIN b2b_package_prices bp ON bp.package_id = p.id AND bp.franchisee_id = $2 AND bp.tenant_id = p.tenant_id
        WHERE p.tenant_id = $1
        ORDER BY p.name`,
-      [tenantId, franchiseeId]
+      [tenantId, franchiseeId, pct]
     );
     return {
       tests: tests.rows.map((r: any) => ({
@@ -183,22 +347,52 @@ export const b2bService = {
   ): Promise<{ tests: B2BPriceRow[]; packages: B2BPriceRow[] }> {
     ensurePg();
     await this.getFranchisee(tenantId, franchiseeId);
-    for (const t of input.tests ?? []) {
-      await db.query(
-        `INSERT INTO b2b_prices (id, tenant_id, franchisee_id, test_id, price_minor)
-         VALUES ($1,$2,$3,$4,$5)
-         ON CONFLICT (tenant_id, franchisee_id, test_id) DO UPDATE SET price_minor = EXCLUDED.price_minor, updated_at = NOW()`,
-        [randomUUID(), tenantId, franchiseeId, t.testId, t.priceMinor]
-      );
-    }
-    for (const p of input.packages ?? []) {
-      await db.query(
-        `INSERT INTO b2b_package_prices (id, tenant_id, franchisee_id, package_id, price_minor)
-         VALUES ($1,$2,$3,$4,$5)
-         ON CONFLICT (tenant_id, franchisee_id, package_id) DO UPDATE SET price_minor = EXCLUDED.price_minor, updated_at = NOW()`,
-        [randomUUID(), tenantId, franchiseeId, p.packageId, p.priceMinor]
-      );
-    }
+    const floorPct = b2bConfig().minPricePercentOfRetail;
+    const assertPrice = (label: string, priceMinor: number, retailMinor: number): void => {
+      if (!Number.isInteger(priceMinor) || priceMinor <= 0) {
+        throw new AppError(`Wholesale price for ${label} must be greater than zero`, HTTP_STATUS.BAD_REQUEST, "INVALID_B2B_PRICE");
+      }
+      const floorMinor = Math.ceil((retailMinor * floorPct) / 100);
+      if (priceMinor < floorMinor) {
+        throw new AppError(
+          `Wholesale price for ${label} is below the ${floorPct}% cost floor (min ₹${(floorMinor / 100).toFixed(2)})`,
+          HTTP_STATUS.BAD_REQUEST,
+          "B2B_PRICE_BELOW_FLOOR"
+        );
+      }
+    };
+
+    await db.transaction(async (client) => {
+      for (const t of input.tests ?? []) {
+        const test = (
+          await client.query(`SELECT name, price_minor FROM tests WHERE tenant_id = $1 AND id = $2`, [tenantId, t.testId])
+        ).rows[0];
+        if (!test) throw new AppError("Test not found", HTTP_STATUS.NOT_FOUND, "TEST_NOT_FOUND");
+        assertPrice(String(test.name), t.priceMinor, Number(test.price_minor));
+        await client.query(
+          `INSERT INTO b2b_prices (id, tenant_id, franchisee_id, test_id, price_minor)
+           VALUES ($1,$2,$3,$4,$5)
+           ON CONFLICT (tenant_id, franchisee_id, test_id) DO UPDATE SET price_minor = EXCLUDED.price_minor, updated_at = NOW()`,
+          [randomUUID(), tenantId, franchiseeId, t.testId, t.priceMinor]
+        );
+      }
+      for (const p of input.packages ?? []) {
+        const pkg = (
+          await client.query(`SELECT name, price_minor FROM test_packages WHERE tenant_id = $1 AND id = $2`, [
+            tenantId,
+            p.packageId
+          ])
+        ).rows[0];
+        if (!pkg) throw new AppError("Package not found", HTTP_STATUS.NOT_FOUND, "PACKAGE_NOT_FOUND");
+        assertPrice(String(pkg.name), p.priceMinor, Number(pkg.price_minor));
+        await client.query(
+          `INSERT INTO b2b_package_prices (id, tenant_id, franchisee_id, package_id, price_minor)
+           VALUES ($1,$2,$3,$4,$5)
+           ON CONFLICT (tenant_id, franchisee_id, package_id) DO UPDATE SET price_minor = EXCLUDED.price_minor, updated_at = NOW()`,
+          [randomUUID(), tenantId, franchiseeId, p.packageId, p.priceMinor]
+        );
+      }
+    });
     return this.getRateCard(tenantId, franchiseeId);
   },
 
@@ -346,58 +540,136 @@ export const b2bService = {
   },
 
   /**
-   * Stripe (and optional Razorpay) webhook: verify signature and CREDIT wallet atomically.
+   * Wallet recharge webhook. Razorpay calls must carry a valid X-Razorpay-Signature and Stripe calls a
+   * valid Stripe-Signature, both computed over the raw body. Tenant, franchisee and amount always come
+   * from the server-side recharge row keyed by the provider order id, never from the payload.
    */
-  async processWalletWebhook(rawBody: Buffer, signature: string | undefined, gatewayHint?: string): Promise<{ credited: boolean }> {
+  async processWalletWebhook(
+    rawBody: Buffer,
+    headers: { stripeSignature?: string | undefined; razorpaySignature?: string | undefined }
+  ): Promise<{ credited: boolean }> {
     ensurePg();
+    await ensureBillingSchema();
 
-    // Razorpay path: JSON body with event payment.captured + notes
-    if (gatewayHint === "RAZORPAY" || (!signature && rawBody.length)) {
-      try {
-        const payload = JSON.parse(rawBody.toString("utf8")) as {
-          event?: string;
-          payload?: { payment?: { entity?: { id?: string; amount?: number; notes?: Record<string, string> } } };
-        };
-        if (payload.event === "payment.captured" || payload.event === "payment.authorized") {
-          const entity = payload.payload?.payment?.entity;
-          const notes = entity?.notes ?? {};
-          const tenantId = notes.tenantId;
-          const franchiseeId = notes.franchiseeId;
-          const amountMinor = Number(entity?.amount ?? 0);
-          const gatewayRef = entity?.id;
-          if (tenantId && franchiseeId && gatewayRef && amountMinor > 0) {
-            await this.confirmWalletRecharge(tenantId, "WEBHOOK", franchiseeId, amountMinor, "RAZORPAY", gatewayRef);
-            return { credited: true };
-          }
-        }
-      } catch {
-        // fall through to Stripe
+    if (headers.razorpaySignature) {
+      const secret = b2bConfig().razorpayWebhookSecret;
+      if (!secret) {
+        throw new AppError("Razorpay webhook secret not configured", HTTP_SERVICE_UNAVAILABLE, "WEBHOOK_CONFIG_MISSING");
       }
+      if (!verifyRazorpaySignature(rawBody, headers.razorpaySignature, secret)) {
+        throw new AppError("Invalid webhook signature", HTTP_STATUS.UNAUTHORIZED, "INVALID_SIGNATURE");
+      }
+      let payload: {
+        event?: string;
+        payload?: {
+          payment?: { entity?: { id?: string; order_id?: string; amount?: number; currency?: string; status?: string } };
+          order?: { entity?: { id?: string } };
+        };
+      };
+      try {
+        payload = JSON.parse(rawBody.toString("utf8"));
+      } catch {
+        throw new AppError("Invalid webhook payload", HTTP_STATUS.BAD_REQUEST, "INVALID_PAYLOAD");
+      }
+      if (payload.event !== "payment.captured" && payload.event !== "order.paid") {
+        return { credited: false };
+      }
+      const payment = payload.payload?.payment?.entity;
+      const providerOrderId = payment?.order_id ?? payload.payload?.order?.entity?.id;
+      if (!payment || !providerOrderId || payment.status !== "captured") {
+        return { credited: false };
+      }
+      if ((payment.currency ?? "INR").toUpperCase() !== "INR") {
+        return { credited: false };
+      }
+      return this.settleRecharge(
+        "RAZORPAY",
+        providerOrderId,
+        { amountMinor: Number(payment.amount ?? 0), providerPaymentId: payment.id ?? null },
+        "WEBHOOK:RAZORPAY"
+      );
     }
 
-    if (!env.stripeWebhookSecret || !env.stripeSecretKey) {
-      throw new AppError("Wallet webhook config missing", HTTP_STATUS.INTERNAL_SERVER_ERROR, "WEBHOOK_CONFIG_MISSING");
-    }
-    if (!signature) {
-      throw new AppError("Missing Stripe signature", HTTP_STATUS.BAD_REQUEST, "SIGNATURE_REQUIRED");
+    if (headers.stripeSignature) {
+      const secret = b2bConfig().stripeWalletWebhookSecret;
+      if (!secret || !env.stripeSecretKey) {
+        throw new AppError("Wallet webhook config missing", HTTP_SERVICE_UNAVAILABLE, "WEBHOOK_CONFIG_MISSING");
+      }
+      let event: Stripe.Event;
+      try {
+        event = getStripe().webhooks.constructEvent(rawBody, headers.stripeSignature, secret);
+      } catch {
+        throw new AppError("Invalid webhook signature", HTTP_STATUS.UNAUTHORIZED, "INVALID_SIGNATURE");
+      }
+      if (event.type !== "payment_intent.succeeded") {
+        return { credited: false };
+      }
+      const intent = event.data.object as Stripe.PaymentIntent;
+      if (intent.metadata?.purpose !== "B2B_WALLET_RECHARGE" || intent.currency !== "inr") {
+        return { credited: false };
+      }
+      return this.settleRecharge(
+        "STRIPE",
+        intent.id,
+        {
+          amountMinor: intent.amount_received,
+          providerPaymentId: typeof intent.latest_charge === "string" ? intent.latest_charge : null
+        },
+        "WEBHOOK:STRIPE"
+      );
     }
 
-    const event = getStripe().webhooks.constructEvent(rawBody, signature, env.stripeWebhookSecret);
-    if (event.type !== "payment_intent.succeeded") {
-      return { credited: false };
-    }
-    const intent = event.data.object as Stripe.PaymentIntent;
-    if (intent.metadata.purpose !== "B2B_WALLET_RECHARGE") {
-      return { credited: false };
-    }
-    const tenantId = intent.metadata.tenantId;
-    const franchiseeId = intent.metadata.franchiseeId;
-    const userId = intent.metadata.userId || "WEBHOOK";
-    if (!tenantId || !franchiseeId) {
-      return { credited: false };
-    }
-    await this.confirmWalletRecharge(tenantId, userId, franchiseeId, intent.amount, "STRIPE", intent.id);
-    return { credited: true };
+    throw new AppError("Missing webhook signature", HTTP_STATUS.UNAUTHORIZED, "SIGNATURE_REQUIRED");
+  },
+
+  /**
+   * Credit a gateway-verified recharge exactly once. The CREATED -> PAID transition on the locked
+   * recharge row is the idempotency guard shared by webhooks and manual verification.
+   */
+  async settleRecharge(
+    gateway: "STRIPE" | "RAZORPAY",
+    providerOrderId: string,
+    verified: { amountMinor: number; providerPaymentId: string | null },
+    actorUserId: string
+  ): Promise<{ credited: boolean }> {
+    return db.transaction(async (client) => {
+      const row = (
+        await client.query(
+          `SELECT * FROM b2b_wallet_recharges WHERE gateway = $1 AND provider_order_id = $2 FOR UPDATE`,
+          [gateway, providerOrderId]
+        )
+      ).rows[0] as RechargeRow | undefined;
+      if (!row) {
+        logger.warn({ gateway, providerOrderId }, "B2B recharge settlement for unknown provider order ignored");
+        return { credited: false };
+      }
+      if (row.status === "PAID") {
+        return { credited: false };
+      }
+      const expectedMinor = Number(row.amount_minor);
+      if (verified.amountMinor !== expectedMinor) {
+        logger.error(
+          { gateway, providerOrderId, expectedMinor, receivedMinor: verified.amountMinor },
+          "B2B recharge amount mismatch — not credited"
+        );
+        return { credited: false };
+      }
+      await creditWallet(
+        client,
+        row.tenant_id,
+        row.franchisee_id,
+        expectedMinor,
+        gateway,
+        providerOrderId,
+        actorUserId,
+        `Online wallet recharge via ${gateway}`
+      );
+      await client.query(
+        `UPDATE b2b_wallet_recharges SET status = 'PAID', paid_at = NOW(), provider_payment_id = $2 WHERE id = $1`,
+        [row.id, verified.providerPaymentId]
+      );
+      return { credited: true };
+    });
   },
 
   async debitWallet(
@@ -439,6 +711,45 @@ export const b2bService = {
     return next;
   },
 
+  /** Credit back whatever is still debited for an order (net of earlier refunds). Returns the amount refunded. */
+  async reverseOrderDebits(
+    client: DbClient,
+    tenantId: string,
+    franchiseeId: string,
+    orderId: string,
+    userId: string,
+    reason: string
+  ): Promise<number> {
+    const locked = await client.query(
+      `SELECT wallet_balance_minor FROM b2b_franchisees WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+      [tenantId, franchiseeId]
+    );
+    if (!locked.rows[0]) throw new AppError("Franchisee not found", HTTP_STATUS.NOT_FOUND, "FRANCHISEE_NOT_FOUND");
+    const sums = (
+      await client.query(
+        `SELECT COALESCE(SUM(CASE WHEN type = 'DEBIT' THEN -amount_minor ELSE 0 END), 0) AS debited,
+                COALESCE(SUM(CASE WHEN type = 'REFUND' THEN amount_minor ELSE 0 END), 0) AS refunded
+         FROM b2b_wallet_transactions
+         WHERE tenant_id = $1 AND franchisee_id = $2 AND order_id = $3`,
+        [tenantId, franchiseeId, orderId]
+      )
+    ).rows[0];
+    const owed = Number(sums?.debited ?? 0) - Number(sums?.refunded ?? 0);
+    if (owed <= 0) return 0;
+    const next = Number(locked.rows[0].wallet_balance_minor) + owed;
+    await client.query(
+      `UPDATE b2b_franchisees SET wallet_balance_minor = $3, updated_at = NOW() WHERE tenant_id = $1 AND id = $2`,
+      [tenantId, franchiseeId, next]
+    );
+    await client.query(
+      `INSERT INTO b2b_wallet_transactions
+       (id, tenant_id, franchisee_id, type, amount_minor, balance_after_minor, order_id, note, created_by_user_id)
+       VALUES ($1,$2,$3,'REFUND',$4,$5,$6,$7,$8)`,
+      [randomUUID(), tenantId, franchiseeId, owed, next, orderId, `Order cancelled: ${reason}`.slice(0, 500), userId]
+    );
+    return owed;
+  },
+
   async resolveWholesalePrice(
     client: DbClient,
     tenantId: string,
@@ -450,11 +761,17 @@ export const b2bService = {
     if (itemType === "TEST") {
       const row = (
         await client.query(
-          `SELECT price_minor FROM b2b_prices WHERE tenant_id = $1 AND franchisee_id = $2 AND test_id = $3`,
+          `SELECT bp.price_minor AS franchisee_price, t.b2b_price_minor AS catalog_b2b_price
+           FROM tests t
+           LEFT JOIN b2b_prices bp
+             ON bp.tenant_id = t.tenant_id AND bp.franchisee_id = $2 AND bp.test_id = t.id
+           WHERE t.tenant_id = $1 AND t.id = $3`,
           [tenantId, franchiseeId, catalogId]
         )
       ).rows[0];
-      return row ? Number(row.price_minor) : Math.round(retailMinor * 0.7);
+      if (row?.franchisee_price != null) return Number(row.franchisee_price);
+      if (row?.catalog_b2b_price != null && Number(row.catalog_b2b_price) > 0) return Number(row.catalog_b2b_price);
+      return wholesaleFallback(retailMinor);
     }
     const row = (
       await client.query(
@@ -462,7 +779,7 @@ export const b2bService = {
         [tenantId, franchiseeId, catalogId]
       )
     ).rows[0];
-    return row ? Number(row.price_minor) : Math.round(retailMinor * 0.7);
+    return row ? Number(row.price_minor) : wholesaleFallback(retailMinor);
   },
 
   async createWalletRecharge(
@@ -471,29 +788,68 @@ export const b2bService = {
     franchiseeId: string,
     amountMinor: number,
     gateway: "STRIPE" | "RAZORPAY" = "STRIPE"
-  ): Promise<{ gateway: string; clientSecret?: string; paymentIntentId?: string; amountMinor: number; mock?: boolean }> {
+  ): Promise<{
+    gateway: string;
+    amountMinor: number;
+    clientSecret?: string;
+    paymentIntentId?: string;
+    providerOrderId?: string;
+    keyId?: string;
+    mock?: boolean;
+  }> {
     ensurePg();
-    if (amountMinor < 10000) {
+    await ensureBillingSchema();
+    if (!Number.isInteger(amountMinor) || amountMinor < MIN_RECHARGE_MINOR) {
       throw new AppError("Minimum recharge is ₹100", HTTP_STATUS.BAD_REQUEST, "MIN_RECHARGE");
     }
-    await this.getFranchisee(tenantId, franchiseeId);
+    if (amountMinor > MAX_RECHARGE_MINOR) {
+      throw new AppError("Recharge exceeds the per-transaction limit", HTTP_STATUS.BAD_REQUEST, "MAX_RECHARGE");
+    }
+    const franchisee = await this.getFranchisee(tenantId, franchiseeId);
+    if (!franchisee.isActive) {
+      throw new AppError("Franchisee is inactive", HTTP_STATUS.CONFLICT, "FRANCHISEE_INACTIVE");
+    }
+
+    const cfg = b2bConfig();
+    const gatewayConfigured =
+      gateway === "RAZORPAY" ? Boolean(cfg.razorpayKeyId && cfg.razorpayKeySecret) : Boolean(env.stripeSecretKey);
+
+    if (!gatewayConfigured) {
+      if (env.nodeEnv === "production") {
+        throw new AppError(`${gateway} is not configured`, HTTP_SERVICE_UNAVAILABLE, "PAYMENT_GATEWAY_NOT_CONFIGURED");
+      }
+      // Local development only: no gateway keys, so credit immediately with a clearly labelled DEV reference.
+      const ref = `dev_${randomUUID()}`;
+      await db.transaction(async (client) => {
+        await client.query(
+          `INSERT INTO b2b_wallet_recharges
+           (id, tenant_id, franchisee_id, gateway, provider_order_id, amount_minor, status, created_by_user_id, paid_at)
+           VALUES ($1,$2,$3,'DEV',$4,$5,'PAID',$6,NOW())`,
+          [randomUUID(), tenantId, franchiseeId, ref, amountMinor, userId]
+        );
+        await creditWallet(client, tenantId, franchiseeId, amountMinor, "DEV", ref, userId, "DEV mock recharge (non-production)");
+      });
+      return { gateway, amountMinor, paymentIntentId: ref, providerOrderId: ref, mock: true };
+    }
 
     if (gateway === "RAZORPAY") {
-      // Razorpay SDK optional — accept manual confirm via verify endpoint with gateway_ref
-      const ref = `rzp_mock_${randomUUID().slice(0, 8)}`;
+      const order = await razorpayRequest<{ id: string; amount: number; currency: string }>("POST", "/orders", {
+        amount: amountMinor,
+        currency: "INR",
+        receipt: `b2b_${randomUUID().replace(/-/g, "")}`,
+        notes: { purpose: "B2B_WALLET_RECHARGE" }
+      });
+      if (!order?.id || Number(order.amount) !== amountMinor) {
+        throw new AppError("Payment gateway returned an invalid order", HTTP_BAD_GATEWAY, "GATEWAY_ERROR");
+      }
+      await insertRecharge(tenantId, franchiseeId, "RAZORPAY", order.id, amountMinor, userId);
       return {
         gateway: "RAZORPAY",
         amountMinor,
-        paymentIntentId: ref,
-        mock: !env.stripeSecretKey,
-        clientSecret: ref
+        providerOrderId: order.id,
+        paymentIntentId: order.id,
+        keyId: cfg.razorpayKeyId
       };
-    }
-
-    if (!env.stripeSecretKey) {
-      // Dev fallback: instant credit
-      await this.confirmWalletRecharge(tenantId, userId, franchiseeId, amountMinor, "STRIPE", `dev_${randomUUID()}`);
-      return { gateway: "STRIPE", amountMinor, mock: true };
     }
 
     const intent = await getStripe().paymentIntents.create({
@@ -502,65 +858,80 @@ export const b2bService = {
       metadata: { tenantId, franchiseeId, purpose: "B2B_WALLET_RECHARGE", userId },
       automatic_payment_methods: { enabled: true }
     });
+    await insertRecharge(tenantId, franchiseeId, "STRIPE", intent.id, amountMinor, userId);
     return {
       gateway: "STRIPE",
       amountMinor,
       paymentIntentId: intent.id,
+      providerOrderId: intent.id,
       ...(intent.client_secret ? { clientSecret: intent.client_secret } : {})
     };
   },
 
-  async confirmWalletRecharge(
+  /**
+   * Manual "I have paid" check: looks the recharge up by provider order id, asks the gateway for its
+   * real status and settles the stored amount. Client-supplied amounts are never trusted.
+   */
+  async verifyWalletRecharge(
     tenantId: string,
     userId: string,
     franchiseeId: string,
-    amountMinor: number,
-    gateway: string,
-    gatewayRef: string
+    providerOrderId: string
   ): Promise<B2BFranchisee> {
     ensurePg();
-    return db.transaction(async (client) => {
-      const locked = await client.query(
-        `SELECT wallet_balance_minor FROM b2b_franchisees WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
-        [tenantId, franchiseeId]
-      );
-      if (!locked.rows[0]) throw new AppError("Franchisee not found", HTTP_STATUS.NOT_FOUND, "FRANCHISEE_NOT_FOUND");
-
-      const dup = await client.query(
-        `SELECT id FROM b2b_wallet_transactions WHERE tenant_id = $1 AND gateway_ref = $2 LIMIT 1`,
-        [tenantId, gatewayRef]
-      );
-      if (dup.rows[0]) {
-        return mapFranchisee(
-          (await client.query(`SELECT * FROM b2b_franchisees WHERE id = $1`, [franchiseeId])).rows[0]
+    await ensureBillingSchema();
+    const row = (
+      await db.query(
+        `SELECT * FROM b2b_wallet_recharges WHERE tenant_id = $1 AND franchisee_id = $2 AND provider_order_id = $3 LIMIT 1`,
+        [tenantId, franchiseeId, providerOrderId]
+      )
+    ).rows[0] as RechargeRow | undefined;
+    if (!row) {
+      throw new AppError("Recharge not found", HTTP_STATUS.NOT_FOUND, "RECHARGE_NOT_FOUND");
+    }
+    if (row.status !== "PAID") {
+      if (row.gateway === "RAZORPAY") {
+        const order = await razorpayRequest<{ id: string; status: string; amount_paid: number }>(
+          "GET",
+          `/orders/${encodeURIComponent(providerOrderId)}`
+        );
+        if (order.status !== "paid") {
+          throw new AppError("Payment not completed yet", HTTP_STATUS.CONFLICT, "PAYMENT_NOT_COMPLETED");
+        }
+        const payments = await razorpayRequest<{ items?: Array<{ id: string; status: string }> }>(
+          "GET",
+          `/orders/${encodeURIComponent(providerOrderId)}/payments`
+        );
+        const captured = payments.items?.find((p) => p.status === "captured");
+        await this.settleRecharge(
+          "RAZORPAY",
+          providerOrderId,
+          { amountMinor: Number(order.amount_paid), providerPaymentId: captured?.id ?? null },
+          userId
+        );
+      } else if (row.gateway === "STRIPE") {
+        const intent = await getStripe().paymentIntents.retrieve(providerOrderId);
+        if (intent.status !== "succeeded") {
+          throw new AppError("Payment not completed yet", HTTP_STATUS.CONFLICT, "PAYMENT_NOT_COMPLETED");
+        }
+        await this.settleRecharge(
+          "STRIPE",
+          providerOrderId,
+          {
+            amountMinor: intent.amount_received,
+            providerPaymentId: typeof intent.latest_charge === "string" ? intent.latest_charge : null
+          },
+          userId
         );
       }
-
-      const next = Number(locked.rows[0].wallet_balance_minor) + amountMinor;
-      await client.query(
-        `UPDATE b2b_franchisees SET wallet_balance_minor = $3, updated_at = NOW() WHERE tenant_id = $1 AND id = $2`,
-        [tenantId, franchiseeId, next]
-      );
-      await client.query(
-        `INSERT INTO b2b_wallet_transactions
-         (id, tenant_id, franchisee_id, type, amount_minor, balance_after_minor, gateway, gateway_ref, note, created_by_user_id)
-         VALUES ($1,$2,$3,'CREDIT',$4,$5,$6,$7,$8,$9)`,
-        [
-          randomUUID(),
-          tenantId,
-          franchiseeId,
-          amountMinor,
-          next,
-          gateway,
-          gatewayRef,
-          "Online wallet recharge (CREDIT)",
-          userId
-        ]
-      );
-      return mapFranchisee(
-        (await client.query(`SELECT * FROM b2b_franchisees WHERE id = $1`, [franchiseeId])).rows[0]
-      );
-    });
+      const after = (
+        await db.query(`SELECT status FROM b2b_wallet_recharges WHERE id = $1`, [row.id])
+      ).rows[0] as { status: string } | undefined;
+      if (after?.status !== "PAID") {
+        throw new AppError("Recharge could not be verified with the gateway", HTTP_STATUS.CONFLICT, "RECHARGE_NOT_SETTLED");
+      }
+    }
+    return this.getFranchisee(tenantId, franchiseeId);
   },
 
   async parseBulkCsv(

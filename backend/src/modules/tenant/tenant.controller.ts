@@ -6,6 +6,7 @@ import { saasTenantRepository } from "../saas/saasTenant.repository";
 import { parseReportLayout } from "../saas/reportLayout.types";
 import { auditService } from "../audit/audit.service";
 import { tenantService } from "./tenant.service";
+import { normalizeRole } from "../auth/permissions";
 
 export const createTenant = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
@@ -42,13 +43,8 @@ export const updateTenantConfig = async (req: Request, res: Response, next: Next
     if (!req.tenantId) {
       throw new AppError("Tenant context missing", HTTP_STATUS.BAD_REQUEST, "TENANT_REQUIRED");
     }
-    const role = req.authUser?.role;
-    if (
-      role !== "SUPER_ADMIN" &&
-      role !== "TENANT_ADMIN" &&
-      role !== "MANAGER" &&
-      role !== "LAB_MANAGER"
-    ) {
+    const role = req.authUser?.role ? normalizeRole(req.authUser.role) : null;
+    if (role !== "SUPER_ADMIN" && role !== "LAB_MANAGER") {
       throw new AppError("Only lab managers can update tenant configuration", HTTP_STATUS.FORBIDDEN, "FORBIDDEN");
     }
 
@@ -61,6 +57,10 @@ export const updateTenantConfig = async (req: Request, res: Response, next: Next
       settings?: Record<string, unknown>;
       finance?: Record<string, unknown>;
     };
+    // Plan limits and module entitlements are commercial settings: only the platform sets them.
+    if (role !== "SUPER_ADMIN") {
+      delete body.settings;
+    }
 
     const logoUrl =
       body.logoUrl === "" || body.logoUrl === null

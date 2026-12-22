@@ -1,9 +1,8 @@
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
-import https from "https";
-import http from "http";
 import PDFDocument from "pdfkit";
+import { fetchSafeImage } from "../../common/security/safeFetch";
 import QRCode from "qrcode";
 import bwipjs from "bwip-js/node";
 import { db } from "../../database/postgres";
@@ -14,6 +13,7 @@ import { tenantService } from "../tenant/tenant.service";
 import { labResultService } from "../lab-results/labResult.service";
 import { PendingLabResultRow } from "../lab-results/labResult.types";
 import { reportObjectStore } from "./reportObjectStore";
+import { ensureReportSecuritySchema } from "./reportSecurity.schema";
 import { aiPathologistService, flattenVerifiedResults } from "../ai-pathologist/aiPathologist.service";
 import { PatientSummaryOutput } from "../ai-pathologist/aiPathologist.types";
 import { TenantBranding, TenantConfiguration } from "../tenant/tenant.types";
@@ -178,27 +178,18 @@ const fetchImageBuffer = async (url: string): Promise<Buffer | null> => {
       if (!b64) return null;
       return Buffer.from(b64, "base64");
     }
-    if (url.startsWith("http://") || url.startsWith("https://")) {
-      return await new Promise<Buffer | null>((resolve) => {
-        const client = url.startsWith("https://") ? https : http;
-        const req = client.get(url, { timeout: 5000 }, (res) => {
-          if ((res.statusCode ?? 500) >= 400) {
-            resolve(null);
-            return;
-          }
-          const chunks: Buffer[] = [];
-          res.on("data", (c) => chunks.push(c as Buffer));
-          res.on("end", () => resolve(Buffer.concat(chunks)));
-        });
-        req.on("error", () => resolve(null));
-        req.on("timeout", () => {
-          req.destroy();
-          resolve(null);
-        });
-      });
+    // Tenant-supplied logo/signature URLs: public https only, re-checked against internal ranges.
+    if (url.startsWith("https://")) {
+      return await fetchSafeImage(url);
     }
-    if (fs.existsSync(url)) {
-      return await fs.promises.readFile(url);
+    if (url.startsWith("http://")) {
+      return null;
+    }
+    // Local assets only from the app's own storage/public folders (never arbitrary paths).
+    const resolved = path.resolve(url);
+    const allowedRoots = [path.resolve(process.cwd(), "storage"), path.resolve(process.cwd(), "public")];
+    if (allowedRoots.some((root) => resolved.startsWith(root + path.sep)) && fs.existsSync(resolved)) {
+      return await fs.promises.readFile(resolved);
     }
   } catch {
     return null;
@@ -709,7 +700,8 @@ const drawResultRow = (doc: PDFKit.PDFDocument, e: LabResultEntryDto, y: number,
     lineBreak: false
   });
   if (showMethod) {
-    const meth = (e.methodology || "CLIA / Photometry").trim();
+    // Never print an invented method on a signed report; blank when the lab has not configured one.
+    const meth = (e.methodology ?? "").trim();
     doc.fontSize(7).fillColor("#555").text(meth, col.methodX, y + 0.5, {
       width: col.methodW,
       lineBreak: false
@@ -729,8 +721,7 @@ const drawTestBlock = (
   if (reportable.length === 0) return;
 
   ensureContentSpace(doc, 60, ctx);
-  const method =
-    reportable.find((e) => e.methodology)?.methodology ?? "CLIA / Photometry";
+  const method = reportable.find((e) => e.methodology?.trim())?.methodology?.trim() ?? "";
   const specimen = result.testSampleType ?? result.sampleType ?? "—";
 
   leftText(doc, result.testName.toUpperCase(), {
@@ -738,7 +729,7 @@ const drawTestBlock = (
     fontSize: 10,
     color: "#0b5cab"
   });
-  leftText(doc, `Specimen: ${specimen}    Method: ${method}`, {
+  leftText(doc, method ? `Specimen: ${specimen}    Method: ${method}` : `Specimen: ${specimen}`, {
     font: "Helvetica",
     fontSize: 7,
     color: "#333"
@@ -984,19 +975,63 @@ const stampPageChrome = (doc: PDFKit.PDFDocument, ctx: ReportContext, pageIndex:
   }
 };
 
+const drawPreliminaryWatermark = (doc: PDFKit.PDFDocument): void => {
+  doc.save();
+  doc.rotate(-35, { origin: [297, 421] });
+  doc
+    .font("Helvetica-Bold")
+    .fontSize(72)
+    .fillColor("#dc2626")
+    .opacity(0.14)
+    .text("PRELIMINARY", 40, 380, { width: 515, align: "center", lineBreak: false });
+  doc.restore();
+  doc
+    .opacity(1)
+    .font("Helvetica-Bold")
+    .fontSize(7)
+    .fillColor("#dc2626")
+    .text("PRELIMINARY - NOT ALL TESTS VERIFIED - NOT FOR PATIENT DISTRIBUTION", PAGE.left, 22, {
+      width: PAGE.width,
+      align: "center",
+      lineBreak: false
+    });
+  doc.fillColor("#000");
+};
+
+const sha256Hex = (data: Buffer | string): string => crypto.createHash("sha256").update(data).digest("hex");
+
+/** True when every lab result on the order is pathologist-verified (rejected rows excluded). */
+export const isOrderFullyVerified = async (tenantId: string, orderId: string): Promise<boolean> => {
+  const row = (
+    await db.query(
+      `SELECT COUNT(*) FILTER (WHERE status NOT IN ('PATHOLOGIST_VERIFIED', 'REJECTED'))::int AS pending,
+              COUNT(*) FILTER (WHERE status = 'PATHOLOGIST_VERIFIED')::int AS verified
+       FROM lab_results WHERE tenant_id = $1 AND order_id = $2`,
+      [tenantId, orderId]
+    )
+  ).rows[0] as { pending: number; verified: number } | undefined;
+  return Boolean(row && row.pending === 0 && row.verified > 0);
+};
+
 export const nablPdfEngine = {
+  /**
+   * Builds the NABL PDF from pathologist-verified rows. When the order still has unverified tests
+   * the PDF is watermarked PRELIMINARY and flagged so it is never served to patients.
+   */
   async generateForOrder(input: {
     tenantId: string;
     userId: string;
     orderId: string;
     clinicalImpression?: string;
     patientSummaryLanguage?: "en" | "hi";
-  }): Promise<{ orderId: string; reportUrl: string; verifyUrl: string; filePath: string }> {
+  }): Promise<{ orderId: string; reportUrl: string; verifyUrl: string; filePath: string; preliminary: boolean }> {
     await ensureDir();
+    await ensureReportSecuritySchema();
     const verifiedRows = await labResultService.listVerifiedForOrder(input.tenantId, input.orderId);
     if (verifiedRows.length === 0) {
       throw new AppError("No pathologist-verified results for this order", HTTP_STATUS.BAD_REQUEST, "NOT_VERIFIED");
     }
+    const preliminary = !(await isOrderFullyVerified(input.tenantId, input.orderId));
 
     const first = verifiedRows[0]!;
     const tenantConfig: TenantConfiguration = await tenantService.resolveTenantConfiguration(input.tenantId);
@@ -1018,7 +1053,7 @@ export const nablPdfEngine = {
         .sort()
         .slice(-1)[0] ?? new Date().toISOString();
 
-    const verifyToken = crypto.randomBytes(16).toString("hex");
+    const verifyToken = crypto.randomBytes(24).toString("base64url");
     const verifyUrl = `${env.publicVerifyBaseUrl}/${input.orderId}?t=${verifyToken}`;
     let qrPng: Buffer | null = null;
     try {
@@ -1135,6 +1170,7 @@ export const nablPdfEngine = {
       for (let i = range.start; i < range.start + range.count; i += 1) {
         doc.switchToPage(i);
           stampPageChrome(doc, ctx, i - range.start + 1, range.count);
+          if (preliminary) drawPreliminaryWatermark(doc);
       }
       doc.end();
       }).catch(reject);
@@ -1148,75 +1184,123 @@ export const nablPdfEngine = {
     const filePath = stored.storageUri;
 
     const reportUrl = `/api/reports/download/${input.orderId}`;
-    await db.query(
-      `INSERT INTO order_reports (id, tenant_id, order_id, file_path, verify_token, report_url, created_by_user_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7)
-       ON CONFLICT (tenant_id, order_id) DO UPDATE SET
-         file_path = EXCLUDED.file_path,
-         verify_token = EXCLUDED.verify_token,
-         report_url = EXCLUDED.report_url,
-         updated_at = NOW()`,
-      [crypto.randomUUID(), input.tenantId, input.orderId, filePath, verifyToken, reportUrl, input.userId]
-    );
+    const pdfSha256 = sha256Hex(plainPdf);
+    await db.transaction(async (client) => {
+      await client.query(
+        `INSERT INTO order_reports
+           (id, tenant_id, order_id, file_path, verify_token, report_url, created_by_user_id, is_preliminary, pdf_sha256)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+         ON CONFLICT (tenant_id, order_id) DO UPDATE SET
+           file_path = EXCLUDED.file_path,
+           verify_token = EXCLUDED.verify_token,
+           report_url = EXCLUDED.report_url,
+           is_preliminary = EXCLUDED.is_preliminary,
+           pdf_sha256 = EXCLUDED.pdf_sha256,
+           updated_at = NOW()`,
+        [
+          crypto.randomUUID(),
+          input.tenantId,
+          input.orderId,
+          filePath,
+          verifyToken,
+          reportUrl,
+          input.userId,
+          preliminary,
+          pdfSha256
+        ]
+      );
+      // The upsert above holds the order_reports row lock, serializing version numbering per order.
+      await client.query(
+        `INSERT INTO report_verifications
+           (id, tenant_id, order_id, version, verify_token_hash, pdf_sha256, is_preliminary, created_by_user_id)
+         VALUES (
+           $1, $2, $3,
+           COALESCE((SELECT MAX(version) FROM report_verifications WHERE tenant_id = $2 AND order_id = $3), 0) + 1,
+           $4, $5, $6, $7
+         )`,
+        [crypto.randomUUID(), input.tenantId, input.orderId, sha256Hex(verifyToken), pdfSha256, preliminary, input.userId]
+      );
+    });
 
-    return { orderId: input.orderId, reportUrl, verifyUrl, filePath };
+    return { orderId: input.orderId, reportUrl, verifyUrl, filePath, preliminary };
   },
 
+  /**
+   * `finalOnly` must be set for every patient-facing path: a PRELIMINARY PDF is staff-only.
+   */
   async getEncryptedFile(
     tenantId: string,
-    orderId: string
-  ): Promise<{ storageUri: string; fileName: string; encrypted: Buffer }> {
+    orderId: string,
+    opts?: { finalOnly?: boolean }
+  ): Promise<{ storageUri: string; fileName: string; encrypted: Buffer; preliminary: boolean }> {
+    await ensureReportSecuritySchema();
     const row = (
-      await db.query(`SELECT file_path FROM order_reports WHERE tenant_id = $1 AND order_id = $2 LIMIT 1`, [
-        tenantId,
-        orderId
-      ])
+      await db.query(
+        `SELECT file_path, is_preliminary FROM order_reports WHERE tenant_id = $1 AND order_id = $2 LIMIT 1`,
+        [tenantId, orderId]
+      )
     ).rows[0];
     if (!row) {
       throw new AppError("Report not found for order", HTTP_STATUS.NOT_FOUND, "REPORT_NOT_FOUND");
     }
+    const preliminary = Boolean(row.is_preliminary);
+    if (opts?.finalOnly && preliminary) {
+      throw new AppError("Final report not yet available", HTTP_STATUS.CONFLICT, "REPORT_NOT_FINAL");
+    }
     const storageUri = row.file_path as string;
     const encrypted = await reportObjectStore.getEncryptedReport(storageUri);
-    return { storageUri, fileName: `${orderId}.pdf`, encrypted };
+    return { storageUri, fileName: `${orderId}.pdf`, encrypted, preliminary };
   },
 
-  async createPresignedUrl(tenantId: string, orderId: string) {
-    const { storageUri } = await this.getEncryptedFile(tenantId, orderId);
+  async createPresignedUrl(tenantId: string, orderId: string, opts?: { finalOnly?: boolean }) {
+    const { storageUri } = await this.getEncryptedFile(tenantId, orderId, opts);
     return reportObjectStore.createPresignedDownloadUrl({ tenantId, orderId, storageUri });
   },
 
+  /**
+   * Public QR verification. The token printed in the QR is mandatory and is checked against the
+   * full version history, so QR codes on earlier issued PDFs keep verifying (as SUPERSEDED).
+   * Returns no patient identifiers; `pdfSha256` lets the holder check the file they have.
+   */
   async verifyOrder(
     orderId: string,
     token?: string
   ): Promise<{
     valid: boolean;
     orderId: string;
-    generatedAt: string | null;
     orderNumber?: string;
-    patientName?: string;
-    verifiedAt?: string | null;
+    reportDate?: string;
+    version?: number;
+    status?: "CURRENT" | "SUPERSEDED";
+    preliminary?: boolean;
+    pdfSha256?: string;
   }> {
+    const t = token?.trim();
+    if (!t || t.length < 16 || t.length > 128) return { valid: false, orderId };
+    await ensureReportSecuritySchema();
     const row = (
       await db.query(
-        `SELECT r.verify_token, r.created_at, o.order_number, p.name AS patient_name,
-                (SELECT MAX(lr.verified_at) FROM lab_results lr WHERE lr.order_id = r.order_id) AS verified_at
-         FROM order_reports r
-         JOIN order_bookings o ON o.id = r.order_id
-         JOIN patients p ON p.id = o.patient_id
-         WHERE r.order_id = $1
+        `SELECT v.version, v.pdf_sha256, v.is_preliminary, v.created_at, o.order_number,
+                (SELECT MAX(v2.version) FROM report_verifications v2
+                  WHERE v2.tenant_id = v.tenant_id AND v2.order_id = v.order_id) AS latest_version
+         FROM report_verifications v
+         JOIN order_bookings o ON o.id = v.order_id AND o.tenant_id = v.tenant_id
+         WHERE v.verify_token_hash = $1 AND v.order_id = $2
          LIMIT 1`,
-        [orderId]
+        [sha256Hex(t), orderId]
       )
     ).rows[0];
-    if (!row) return { valid: false, orderId, generatedAt: null };
-    if (token && row.verify_token !== token) return { valid: false, orderId, generatedAt: null };
+    if (!row) return { valid: false, orderId };
+    const version = Number(row.version);
     return {
       valid: true,
       orderId,
-      generatedAt: new Date(row.created_at).toISOString(),
-      orderNumber: row.order_number,
-      patientName: row.patient_name,
-      verifiedAt: row.verified_at ? new Date(row.verified_at).toISOString() : null
+      orderNumber: row.order_number as string,
+      reportDate: new Date(row.created_at).toISOString(),
+      version,
+      status: version === Number(row.latest_version) ? "CURRENT" : "SUPERSEDED",
+      preliminary: Boolean(row.is_preliminary),
+      pdfSha256: row.pdf_sha256 as string
     };
   }
 };

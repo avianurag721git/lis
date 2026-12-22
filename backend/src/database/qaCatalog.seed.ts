@@ -1,6 +1,13 @@
 import { randomUUID } from "crypto";
 import { db } from "./postgres";
 import { PatientGender } from "../modules/report/reportTemplates.types";
+import {
+  CKD_EPI_2021_EGFR_FORMULA,
+  FRIEDEWALD_LDL_FORMULA,
+  GLOBULIN_FORMULA,
+  INDIRECT_BILIRUBIN_FORMULA
+} from "../modules/lab-results/formula.engine";
+import { applyDefaultMethodologies } from "../modules/catalog/methodologyDefaults";
 
 type ParamSpec = {
   name: string;
@@ -60,13 +67,13 @@ const QA_TESTS: TestSpec[] = [
     ]
   },
   {
-    department: "Kidney Function Test (KFT)",
+    department: "Biochemistry",
     name: "Kidney Function Test (KFT)",
     code: "KFT",
     priceMinor: 65000,
     tubeColor: "GOLD",
     parameters: [
-      { name: "Serum Creatinine", unit: "mg/dL", sort: 10, formulaAlias: "Creatinine", ranges: [{ gender: "MALE", ageMin: 18, ageMax: 120, normalMin: 0.7, normalMax: 1.3 }, { gender: "FEMALE", ageMin: 18, ageMax: 120, normalMin: 0.6, normalMax: 1.1 }] },
+      { name: "Serum Creatinine", unit: "mg/dL", sort: 10, formulaAlias: "Creatinine", ranges: [{ gender: "MALE", ageMin: 18, ageMax: 120, normalMin: 0.7, normalMax: 1.3 }, { gender: "FEMALE", ageMin: 18, ageMax: 120, normalMin: 0.6, normalMax: 1.1 }, { gender: "ALL", ageMin: 18, ageMax: 120, normalMin: 0.6, normalMax: 1.3 }] },
       { name: "Urea", unit: "mg/dL", sort: 20, formulaAlias: "Urea", ranges: adult(15, 40) },
       { name: "Uric Acid", unit: "mg/dL", sort: 30, ranges: adult(3.5, 7.2) },
       { name: "Sodium (Na)", unit: "mmol/L", sort: 40, formulaAlias: "Sodium", ranges: adult(135, 145) },
@@ -77,13 +84,13 @@ const QA_TESTS: TestSpec[] = [
         unit: "mL/min/1.73m2",
         sort: 70,
         formulaAlias: "eGFR",
-        formula: "(140 - 40) * 70 / (72 * Creatinine)",
-        ranges: adult(60, 120)
+        formula: CKD_EPI_2021_EGFR_FORMULA,
+        ranges: adult(90, null)
       }
     ]
   },
   {
-    department: "Liver Function Test (LFT)",
+    department: "Biochemistry",
     name: "Liver Function Test (LFT)",
     code: "LFT",
     priceMinor: 70000,
@@ -91,18 +98,18 @@ const QA_TESTS: TestSpec[] = [
     parameters: [
       { name: "Bilirubin Total", unit: "mg/dL", sort: 10, formulaAlias: "Total_Bilirubin", ranges: adult(0.3, 1.2) },
       { name: "Bilirubin Direct", unit: "mg/dL", sort: 20, formulaAlias: "Direct_Bilirubin", ranges: adult(0, 0.3) },
-      { name: "Bilirubin Indirect", unit: "mg/dL", sort: 30, formulaAlias: "Indirect_Bilirubin", formula: "Total_Bilirubin - Direct_Bilirubin", ranges: adult(0.2, 0.8) },
+      { name: "Bilirubin Indirect", unit: "mg/dL", sort: 30, formulaAlias: "Indirect_Bilirubin", formula: INDIRECT_BILIRUBIN_FORMULA, ranges: adult(0.2, 0.8) },
       { name: "SGOT (AST)", unit: "U/L", sort: 40, ranges: adult(0, 40) },
       { name: "SGPT (ALT)", unit: "U/L", sort: 50, ranges: adult(0, 55) },
       { name: "Alkaline Phosphatase", unit: "U/L", sort: 60, ranges: adult(44, 147) },
       { name: "Total Protein", unit: "g/dL", sort: 70, formulaAlias: "Total_Protein", ranges: adult(6, 8.3) },
       { name: "Albumin", unit: "g/dL", sort: 80, formulaAlias: "Albumin", ranges: adult(3.5, 5) },
-      { name: "Globulin", unit: "g/dL", sort: 90, formulaAlias: "Globulin", formula: "Total_Protein - Albumin", ranges: adult(2, 3.5) },
+      { name: "Globulin", unit: "g/dL", sort: 90, formulaAlias: "Globulin", formula: GLOBULIN_FORMULA, ranges: adult(2, 3.5) },
       { name: "A/G Ratio", unit: "ratio", sort: 100, formulaAlias: "AG_Ratio", formula: "Albumin / Globulin", ranges: adult(1, 2.5) }
     ]
   },
   {
-    department: "Lipid Profile",
+    department: "Biochemistry",
     name: "Lipid Profile",
     code: "LIPID",
     priceMinor: 80000,
@@ -111,12 +118,12 @@ const QA_TESTS: TestSpec[] = [
       { name: "Total Cholesterol", unit: "mg/dL", sort: 10, formulaAlias: "Total_Cholesterol", ranges: adult(0, 200) },
       { name: "Triglycerides", unit: "mg/dL", sort: 20, formulaAlias: "Triglycerides", ranges: adult(0, 150) },
       { name: "HDL", unit: "mg/dL", sort: 30, formulaAlias: "HDL", ranges: adult(40, null) },
-      { name: "LDL", unit: "mg/dL", sort: 40, formulaAlias: "LDL", formula: "Total_Cholesterol - HDL - (Triglycerides / 5)", ranges: adult(0, 100) },
+      { name: "LDL", unit: "mg/dL", sort: 40, formulaAlias: "LDL", formula: FRIEDEWALD_LDL_FORMULA, ranges: adult(0, 100) },
       { name: "VLDL", unit: "mg/dL", sort: 50, formulaAlias: "VLDL", formula: "Triglycerides / 5", ranges: adult(5, 40) }
     ]
   },
   {
-    department: "Thyroid Profile",
+    department: "Immunology",
     name: "Thyroid Profile",
     code: "THY",
     priceMinor: 90000,
@@ -148,20 +155,28 @@ export const seedQaCatalog = async (tenantId: string): Promise<{ testIds: Record
       return row.id;
     };
 
-    const upsertParameter = async (spec: ParamSpec): Promise<string> => {
+    // Parameters are owned by their test (same name in two tests = two records); an existing
+    // parameter only gets missing formula fields filled, never overwritten.
+    const upsertParameter = async (spec: ParamSpec, testId: string): Promise<{ id: string; created: boolean }> => {
       const existing = (
-        await client.query(`SELECT id FROM parameters WHERE tenant_id = $1 AND name = $2 AND unit IS NOT DISTINCT FROM $3 LIMIT 1`, [
-          tenantId,
-          spec.name,
-          spec.unit
-        ])
+        await client.query(
+          `SELECT p.id FROM parameters p
+           JOIN test_parameter_assignments a ON a.parameter_id = p.id AND a.tenant_id = p.tenant_id
+           WHERE p.tenant_id = $1 AND a.test_id = $2 AND p.name = $3
+           LIMIT 1`,
+          [tenantId, testId, spec.name]
+        )
       ).rows[0] as { id: string } | undefined;
       if (existing?.id) {
         await client.query(
-          `UPDATE parameters SET formula_alias = COALESCE($3, formula_alias), formula = COALESCE($4, formula), updated_at = NOW() WHERE id = $1 AND tenant_id = $2`,
+          `UPDATE parameters SET
+             formula_alias = COALESCE(NULLIF(formula_alias, ''), $3),
+             formula = COALESCE(NULLIF(formula, ''), $4),
+             updated_at = NOW()
+           WHERE id = $1 AND tenant_id = $2`,
           [existing.id, tenantId, spec.formulaAlias ?? null, spec.formula ?? null]
         );
-        return existing.id;
+        return { id: existing.id, created: false };
       }
       const id = randomUUID();
       await client.query(
@@ -169,25 +184,26 @@ export const seedQaCatalog = async (tenantId: string): Promise<{ testIds: Record
          VALUES ($1,$2,$3,$4,'NUMERIC',$5,$6)`,
         [id, tenantId, spec.name, spec.unit, spec.formulaAlias ?? null, spec.formula ?? null]
       );
-      return id;
+      return { id, created: true };
     };
 
+    // Create-only: price, sample type and tube are lab settings and are never reset by a re-seed.
     const upsertTest = async (departmentId: string, spec: TestSpec): Promise<string> => {
       const id = randomUUID();
       await client.query(
         `INSERT INTO tests (id, tenant_id, department_id, name, code, price_minor, sample_type, tube_color)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-         ON CONFLICT (tenant_id, department_id, name) DO UPDATE SET
-           code = EXCLUDED.code, price_minor = EXCLUDED.price_minor, sample_type = EXCLUDED.sample_type,
-           tube_color = EXCLUDED.tube_color, updated_at = NOW()`,
+         ON CONFLICT DO NOTHING`,
         [id, tenantId, departmentId, spec.name, spec.code, spec.priceMinor, spec.sampleType ?? "BLOOD", spec.tubeColor ?? "PURPLE"]
       );
       const row = (
-        await client.query(`SELECT id FROM tests WHERE tenant_id = $1 AND department_id = $2 AND name = $3 LIMIT 1`, [
-          tenantId,
-          departmentId,
-          spec.name
-        ])
+        await client.query(
+          `SELECT id FROM tests
+           WHERE tenant_id = $1 AND ((department_id = $2 AND name = $3) OR code = $4)
+           ORDER BY (department_id = $2 AND name = $3) DESC
+           LIMIT 1`,
+          [tenantId, departmentId, spec.name, spec.code]
+        )
       ).rows[0] as { id: string };
       return row.id;
     };
@@ -208,8 +224,7 @@ export const seedQaCatalog = async (tenantId: string): Promise<{ testIds: Record
       await client.query(
         `INSERT INTO parameter_normal_ranges (id, tenant_id, parameter_id, gender, age_min, age_max, normal_min, normal_max)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-         ON CONFLICT (tenant_id, parameter_id, gender, age_min, age_max) DO UPDATE SET
-           normal_min = EXCLUDED.normal_min, normal_max = EXCLUDED.normal_max, updated_at = NOW()`,
+         ON CONFLICT DO NOTHING`,
         [randomUUID(), tenantId, parameterId, rule.gender, rule.ageMin, rule.ageMax, rule.normalMin, rule.normalMax]
       );
     };
@@ -219,10 +234,13 @@ export const seedQaCatalog = async (tenantId: string): Promise<{ testIds: Record
       const testId = await upsertTest(depId, testSpec);
       testIds[testSpec.code] = testId;
       for (const param of testSpec.parameters) {
-        const paramId = await upsertParameter(param);
+        const { id: paramId, created } = await upsertParameter(param, testId);
         await assignParameter(testId, paramId, param.sort);
-        for (const range of param.ranges ?? []) {
-          await upsertRange(paramId, range);
+        // Reference ranges are lab-owned once created; re-running the seed never overwrites them.
+        if (created) {
+          for (const range of param.ranges ?? []) {
+            await upsertRange(paramId, range);
+          }
         }
       }
     }
@@ -231,7 +249,7 @@ export const seedQaCatalog = async (tenantId: string): Promise<{ testIds: Record
     await client.query(
       `INSERT INTO test_packages (id, tenant_id, name, code, price_minor)
        VALUES ($1,$2,$3,$4,$5)
-       ON CONFLICT (tenant_id, name) DO UPDATE SET code = EXCLUDED.code, price_minor = EXCLUDED.price_minor, updated_at = NOW()`,
+       ON CONFLICT DO NOTHING`,
       [packageId, tenantId, PACKAGE_NAME, PACKAGE_CODE, PACKAGE_PRICE]
     );
     const pkgRow = (
@@ -254,6 +272,8 @@ export const seedQaCatalog = async (tenantId: string): Promise<{ testIds: Record
        ON CONFLICT (tenant_id, template_type) DO UPDATE SET name = EXCLUDED.name, updated_at = NOW()`,
       [randomUUID(), tenantId, "Standard Lab Report"]
     );
+
+    await applyDefaultMethodologies(client, tenantId);
   });
 
   return { testIds };

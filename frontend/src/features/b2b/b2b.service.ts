@@ -39,6 +39,16 @@ export type B2BLedger = {
   closingBalanceMinor: number;
 };
 
+export type B2BRecharge = {
+  gateway: string;
+  amountMinor: number;
+  providerOrderId?: string;
+  paymentIntentId?: string;
+  clientSecret?: string;
+  keyId?: string;
+  mock?: boolean;
+};
+
 type ApiOk<T> = { success: true; data: T };
 
 export const b2bApi = {
@@ -108,32 +118,28 @@ export const b2bApi = {
     return data as Blob;
   },
 
+  /**
+   * Creates a server-side recharge with a gateway order. `mock: true` means the server had no gateway keys
+   * (non-production only) and already credited the wallet with a DEV reference.
+   */
   async recharge(
     franchiseeId: string,
     amountMinor: number,
-    gateway: "STRIPE" | "RAZORPAY" = "STRIPE"
-  ): Promise<{ gateway: string; clientSecret?: string; paymentIntentId?: string; amountMinor: number; mock?: boolean }> {
-    const { data } = await httpClient.post<
-      ApiOk<{
-        recharge: {
-          gateway: string;
-          clientSecret?: string;
-          paymentIntentId?: string;
-          amountMinor: number;
-          mock?: boolean;
-        };
-      }>
-    >(`/b2b/wallet/recharge`, { franchiseeId, amountMinor, gateway });
+    gateway: "STRIPE" | "RAZORPAY" = "RAZORPAY"
+  ): Promise<B2BRecharge> {
+    const { data } = await httpClient.post<ApiOk<{ recharge: B2BRecharge }>>(`/b2b/wallet/recharge`, {
+      franchiseeId,
+      amountMinor,
+      gateway
+    });
     return data.data.recharge;
   },
 
-  async confirmRecharge(
-    franchiseeId: string,
-    payload: { amountMinor: number; gateway: "STRIPE" | "RAZORPAY"; gatewayRef: string }
-  ): Promise<B2BFranchisee> {
+  /** Asks the server to verify the recharge with the gateway; amounts are never sent. */
+  async confirmRecharge(franchiseeId: string, providerOrderId: string): Promise<B2BFranchisee> {
     const { data } = await httpClient.post<ApiOk<{ franchisee: B2BFranchisee }>>(
       `/b2b/franchisees/${franchiseeId}/wallet/confirm`,
-      payload
+      { providerOrderId }
     );
     return data.data.franchisee;
   },

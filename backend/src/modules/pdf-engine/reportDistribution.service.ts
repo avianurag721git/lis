@@ -5,9 +5,8 @@ import { AppError } from "../../common/errors/AppError";
 import { HTTP_STATUS } from "../../common/constants/httpStatus";
 import { logger } from "../../common/logger/logger";
 import { whatsappService } from "../notification/whatsapp.service";
-import { nablPdfEngine } from "./nablPdf.engine";
-import { labResultService } from "../lab-results/labResult.service";
-import { reportViewUrl } from "../orders/orderLifecycle.util";
+import { isOrderFullyVerified, nablPdfEngine } from "./nablPdf.engine";
+import { isStrongReportPasscode, reportViewUrl } from "../orders/orderLifecycle.util";
 
 export type DistributionChannel = "WHATSAPP" | "SMS" | "EMAIL" | "WEBHOOK";
 export type DistributionStatus = "QUEUED" | "SENT" | "FAILED" | "SKIPPED";
@@ -20,43 +19,74 @@ export type DistributionResult = {
   reason?: string;
 };
 
+const maskDestination = (value: string): string => {
+  if (!value) return "n/a";
+  if (value.includes("@")) {
+    const [local = "", domain = ""] = value.split("@");
+    return `${local.slice(0, 2)}***@${domain}`;
+  }
+  const digits = value.replace(/\D/g, "");
+  return digits.length > 4 ? `***${digits.slice(-4)}` : "***";
+};
+
 export const reportDistributionService = {
+  /**
+   * Sends the final report link to the patient's contact details on record. Destinations are never
+   * taken from the caller, and nothing is sent until every test on the order is pathologist-verified
+   * and the order has a live magic-link passcode (set by finalizeOrderVerification).
+   */
   async distribute(input: {
     tenantId: string;
     userId: string;
     orderId: string;
     channels?: DistributionChannel[];
-    email?: string | null;
-    phone?: string | null;
   }): Promise<{ distributions: DistributionResult[] }> {
-    try {
-      await nablPdfEngine.getEncryptedFile(input.tenantId, input.orderId);
-    } catch {
+    if (!(await isOrderFullyVerified(input.tenantId, input.orderId))) {
+      throw new AppError(
+        "Order is not fully verified; interim reports are never sent to patients",
+        HTTP_STATUS.CONFLICT,
+        "ORDER_NOT_FULLY_VERIFIED"
+      );
+    }
+
+    let report = await nablPdfEngine.getEncryptedFile(input.tenantId, input.orderId).catch(() => null);
+    if (!report || report.preliminary) {
       await nablPdfEngine.generateForOrder({
         tenantId: input.tenantId,
         userId: input.userId,
         orderId: input.orderId
       });
+      report = await nablPdfEngine.getEncryptedFile(input.tenantId, input.orderId, { finalOnly: true });
     }
 
-    const verified = await labResultService.listVerifiedForOrder(input.tenantId, input.orderId);
-    const patient = verified[0];
-    if (!patient) {
-      throw new AppError("No verified results for order", HTTP_STATUS.BAD_REQUEST, "NOT_VERIFIED");
+    const orderRow = (
+      await db.query(
+        `SELECT o.report_passcode, o.status, p.name AS patient_name, p.phone AS patient_phone
+         FROM order_bookings o
+         JOIN patients p ON p.id = o.patient_id AND p.tenant_id = o.tenant_id
+         WHERE o.tenant_id = $1 AND o.id = $2`,
+        [input.tenantId, input.orderId]
+      )
+    ).rows[0] as
+      | { report_passcode: string | null; status: string; patient_name: string; patient_phone: string | null }
+      | undefined;
+    if (!orderRow) {
+      throw new AppError("Order not found", HTTP_STATUS.NOT_FOUND, "ORDER_NOT_FOUND");
+    }
+    const passcode = orderRow.report_passcode;
+    if (orderRow.status !== "COMPLETED" || !isStrongReportPasscode(passcode)) {
+      throw new AppError(
+        "Order has not been finalized; finalize verification before distributing",
+        HTTP_STATUS.CONFLICT,
+        "ORDER_NOT_FINALIZED"
+      );
     }
 
-    const passcodeRow = (
-      await db.query(`SELECT report_passcode FROM order_bookings WHERE tenant_id = $1 AND id = $2`, [
-        input.tenantId,
-        input.orderId
-      ])
-    ).rows[0];
-    const passcode = passcodeRow?.report_passcode as string | null;
-    const magicLink = passcode ? reportViewUrl(passcode) : null;
-    const downloadUrl =
-      magicLink ?? `${env.publicApiBaseUrl.replace(/\/$/, "")}/api/reports/download/${input.orderId}`;
+    // Patient-facing link only: the magic link requires a second factor before the PDF is released.
+    const magicLink = reportViewUrl(passcode, input.tenantId);
     const channels = input.channels?.length ? input.channels : (["WHATSAPP", "WEBHOOK"] as DistributionChannel[]);
-    const phone = input.phone ?? patient.patientPhone;
+    const phone = orderRow.patient_phone?.trim() || null;
+    const patientName = orderRow.patient_name;
     const results: DistributionResult[] = [];
 
     for (const channel of channels) {
@@ -70,11 +100,11 @@ export const reportDistributionService = {
       try {
         if (channel === "WHATSAPP") {
           destination = phone ?? "";
-          if (!destination) throw new Error("No phone for WhatsApp");
+          if (!destination) throw new Error("No phone on record for WhatsApp");
           const send = await whatsappService.sendReportReadyMessage({
             to: destination.startsWith("whatsapp:") ? destination : `whatsapp:${destination}`,
-            patientName: patient.patientName,
-            reportUrl: downloadUrl
+            patientName,
+            reportUrl: magicLink
           });
           status = send.status;
           mock = send.mock;
@@ -83,25 +113,18 @@ export const reportDistributionService = {
           destination = phone ?? "";
           if (!destination) {
             status = "FAILED";
-            lastError = "No phone for SMS";
+            lastError = "No phone on record for SMS";
           } else {
-            // No SMS provider wired — honest mock queue, not SENT
             status = "SKIPPED";
             mock = true;
             reason = "SMS gateway not configured";
-            logger.info({ orderId: input.orderId, destination }, "SMS distribution skipped (no SMS gateway)");
+            logger.info({ orderId: input.orderId }, "SMS distribution skipped (no SMS gateway)");
           }
         } else if (channel === "EMAIL") {
-          destination = input.email ?? "";
-          if (!destination) {
-            status = "FAILED";
-            lastError = "No email provided";
-          } else {
-            status = "SKIPPED";
-            mock = true;
-            reason = "Email gateway not configured";
-            logger.info({ orderId: input.orderId, destination }, "Email distribution skipped (no email gateway)");
-          }
+          // Patients have no email on record in the current schema.
+          status = "SKIPPED";
+          mock = true;
+          reason = "No patient email on record / email gateway not configured";
         } else if (channel === "WEBHOOK") {
           destination = env.reportWebhookUrl || "inline-log";
           if (env.reportWebhookUrl) {
@@ -111,15 +134,13 @@ export const reportDistributionService = {
               body: JSON.stringify({
                 event: "REPORT_READY",
                 orderId: input.orderId,
-                patientName: patient.patientName,
-                downloadUrl,
                 tenantId: input.tenantId
               })
             });
             status = res.ok ? "SENT" : "FAILED";
             if (!res.ok) lastError = `Webhook HTTP ${res.status}`;
           } else {
-            logger.info({ orderId: input.orderId, downloadUrl }, "REPORT_READY webhook skipped (no URL configured)");
+            logger.info({ orderId: input.orderId }, "REPORT_READY webhook skipped (no URL configured)");
             status = "SKIPPED";
             mock = true;
             reason = "REPORT_DISTRIBUTION_WEBHOOK_URL not configured";
@@ -140,14 +161,14 @@ export const reportDistributionService = {
           channel,
           destination || "n/a",
           status,
-          JSON.stringify({ downloadUrl, mock, reason: reason ?? null }),
+          JSON.stringify({ mock, reason: reason ?? null }),
           lastError ?? reason ?? null
         ]
       );
       results.push({
         channel,
         status,
-        destination: destination || "n/a",
+        destination: channel === "WEBHOOK" ? "webhook" : maskDestination(destination),
         ...(mock ? { mock: true } : {}),
         ...(reason ? { reason } : {})
       });

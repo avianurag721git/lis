@@ -1,3 +1,5 @@
+import type { Permission } from "../auth/permissions";
+
 export type CollectionType = "WALK_IN" | "HOME_COLLECTION" | "B2B_FRANCHISEE";
 
 export type OrderItemInput = {
@@ -25,8 +27,13 @@ export type BookOrderInput = {
   referredDoctor?: string | null;
   referralDoctorId?: string | null;
   discountMinor?: number;
-  taxRatePercent?: number;
   items: OrderItemInput[];
+};
+
+/** Authenticated caller used for server-side discount caps and franchisee scoping. */
+export type BookingActor = {
+  role: string;
+  permissions?: Permission[];
 };
 
 export type OrderBooking = {

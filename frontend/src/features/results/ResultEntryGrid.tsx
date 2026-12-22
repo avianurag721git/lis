@@ -8,26 +8,60 @@ import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from "
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowRight, Stethoscope } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { io, Socket } from "socket.io-client";
-import { env } from "../../utils/env";
+import type { Socket } from "socket.io-client";
+import { connectRealtime, requestedRealtimeTenant } from "../../services/realtime";
 import { Modal } from "../../components/Modal";
 import { useTenant } from "../../modules/tenant/tenant.context";
 import { LabResultEntry, labResultsApi, PendingLabResult } from "./labResults.service";
+import { catalogApi } from "../../modules/catalog/catalog.service";
 import { VoiceDraft, VoiceResultDictation } from "./VoiceResultDictation";
 import { OrderPipelineTracker } from "../../components/OrderPipelineTracker";
 
 type GridRow = LabResultEntry & { draftValue: string };
 
-const DEPARTMENTS = [
-  "",
-  "Hematology",
+const FALLBACK_DEPARTMENTS = [
   "Biochemistry",
-  "Liver Function Test (LFT)",
-  "Kidney Function Test (KFT)",
-  "Lipid Profile",
-  "Thyroid Profile",
-  "Electrolytes"
+  "Hematology",
+  "Serology",
+  "Immunology",
+  "Clinical Pathology",
+  "Microbiology"
 ];
+
+const computeLiveFlag = (
+  e: GridRow
+): { isAbnormal: boolean; isCritical: boolean; flag: "H" | "L" | "CRITICAL" | null } => {
+  if (e.inputType === "TEXT" || e.inputType === "DROPDOWN") {
+    return { isAbnormal: false, isCritical: false, flag: null };
+  }
+  const raw = e.draftValue.trim();
+  if (!raw) return { isAbnormal: false, isCritical: false, flag: null };
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return { isAbnormal: e.isAbnormal, isCritical: e.isCritical, flag: e.flag };
+
+  let isAbnormal = false;
+  let isCritical = false;
+  let flag: "H" | "L" | "CRITICAL" | null = null;
+  if (e.referenceMin != null && num < e.referenceMin) {
+    isAbnormal = true;
+    flag = "L";
+  }
+  if (e.referenceMax != null && num > e.referenceMax) {
+    isAbnormal = true;
+    flag = "H";
+  }
+  if (e.criticalLow != null && num <= e.criticalLow) {
+    isAbnormal = true;
+    isCritical = true;
+    flag = "CRITICAL";
+  }
+  if (e.criticalHigh != null && num >= e.criticalHigh) {
+    isAbnormal = true;
+    isCritical = true;
+    flag = "CRITICAL";
+  }
+  return { isAbnormal, isCritical, flag };
+};
 
 export const ResultEntryGrid = (): JSX.Element => {
   const navigate = useNavigate();
@@ -48,6 +82,16 @@ export const ResultEntryGrid = (): JSX.Element => {
   const [pathQueue, setPathQueue] = useState<PendingLabResult[]>([]);
   const [voiceDrafts, setVoiceDrafts] = useState<Record<string, VoiceDraft>>({});
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  const { data: catalogDepartments = [] } = useQuery({
+    queryKey: ["catalog-departments-filter"],
+    queryFn: () => catalogApi.listDepartments().catch(() => [])
+  });
+
+  const departmentOptions = useMemo(() => {
+    const names = catalogDepartments.map((d) => d.name).filter(Boolean);
+    return names.length > 0 ? names : FALLBACK_DEPARTMENTS;
+  }, [catalogDepartments]);
 
   const { data: pending = [], isLoading } = useQuery({
     queryKey: ["lab-results-pending", department, orderId],
@@ -72,7 +116,11 @@ export const ResultEntryGrid = (): JSX.Element => {
     const next: Record<string, string> = {};
     const nextAcks: Record<string, string> = {};
     for (const e of selected.entries) {
-      next[e.parameterId] = e.value == null ? "" : String(e.value);
+      if (e.inputType === "TEXT" || e.inputType === "DROPDOWN") {
+        next[e.parameterId] = e.valueText ?? "";
+      } else {
+        next[e.parameterId] = e.value == null ? "" : String(e.value);
+      }
       if (e.criticalAckNote) nextAcks[e.parameterId] = e.criticalAckNote;
     }
     setDrafts(next);
@@ -83,8 +131,7 @@ export const ResultEntryGrid = (): JSX.Element => {
 
   useEffect(() => {
     if (!tenantId) return;
-    const socket: Socket = io(env.apiUrl, { transports: ["websocket", "polling"] });
-    socket.emit("join-tenant", tenantId);
+    const socket: Socket = connectRealtime((s) => s.emit("join-tenant", requestedRealtimeTenant()));
     socket.on("lab-result:technician-approved", (payload: { data?: { result?: PendingLabResult } }) => {
       const result = payload?.data?.result;
       if (!result) return;
@@ -192,8 +239,27 @@ export const ResultEntryGrid = (): JSX.Element => {
         id: "value",
         cell: ({ row }) => {
           const e = row.original;
+          const live = computeLiveFlag(e);
           const voiceDraft = voiceDrafts[e.parameterId];
           const displayValue = voiceDraft && !voiceDraft.blocked ? voiceDraft.value : e.draftValue;
+
+          if (e.inputType === "DROPDOWN") {
+            return (
+              <select
+                className="result-input"
+                value={displayValue}
+                onChange={(ev) => setDrafts((prev) => ({ ...prev, [e.parameterId]: ev.target.value }))}
+              >
+                <option value="">Select…</option>
+                {(e.dropdownOptions ?? []).map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            );
+          }
+
           return (
             <input
               ref={(el) => {
@@ -204,9 +270,9 @@ export const ResultEntryGrid = (): JSX.Element => {
                   ? "result-input result-input--critical"
                   : voiceDraft
                     ? "result-input bg-amber-200/80 dark:bg-amber-500/20"
-                    : e.isCritical
+                    : live.isCritical
                       ? "result-input result-input--critical"
-                      : e.isAbnormal
+                      : live.isAbnormal
                         ? "result-input result-input--abnormal"
                         : "result-input"
               }
@@ -221,7 +287,7 @@ export const ResultEntryGrid = (): JSX.Element => {
                 });
               }}
               onKeyDown={(ev) => onGridKeyDown(ev, row.index, e.parameterId)}
-              inputMode="decimal"
+              inputMode={e.inputType === "TEXT" ? "text" : "decimal"}
             />
           );
         }
@@ -231,14 +297,15 @@ export const ResultEntryGrid = (): JSX.Element => {
         id: "flags",
         cell: ({ row }) => {
           const e = row.original;
+          const live = computeLiveFlag(e);
           return (
             <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-              {e.flag === "H" || e.flag === "L" ? (
+              {live.flag === "H" || live.flag === "L" ? (
                 <span className="badge-abnormal font-semibold" title="Abnormal value">
-                  ({e.flag})
+                  ({live.flag})
                 </span>
               ) : null}
-              {e.isCritical ? (
+              {live.isCritical ? (
                 <button type="button" className="badge-critical" onClick={() => setCriticalModal(e)}>
                   CRITICAL
                 </button>
@@ -272,16 +339,26 @@ export const ResultEntryGrid = (): JSX.Element => {
       labResultId: selected.labResultId,
       technicianNote: note || null,
       entries: selected.entries.map((e) => {
-        const raw = drafts[e.parameterId];
-        const num = raw == null || raw.trim() === "" ? null : Number(raw);
+        const raw = drafts[e.parameterId] ?? "";
         const entry: {
           parameterId: string;
           value: number | null;
+          valueText?: string | null;
           criticalAckNote?: string | null;
         } = {
           parameterId: e.parameterId,
-          value: num != null && Number.isFinite(num) ? num : null
+          value: null
         };
+        if (e.isCalculated) {
+          // H1: Never send stale calculated values back to server
+          entry.value = null;
+        } else if (e.inputType === "TEXT" || e.inputType === "DROPDOWN") {
+          entry.value = null;
+          entry.valueText = raw.trim() || null;
+        } else {
+          const num = raw.trim() === "" ? null : Number(raw);
+          entry.value = num != null && Number.isFinite(num) ? num : null;
+        }
         const ack = acks[e.parameterId];
         if (ack) entry.criticalAckNote = ack;
         return entry;
@@ -339,7 +416,7 @@ export const ResultEntryGrid = (): JSX.Element => {
             Department
             <select value={department} onChange={(e) => setDepartment(e.target.value)}>
               <option value="">All</option>
-              {DEPARTMENTS.filter(Boolean).map((d) => (
+              {departmentOptions.map((d) => (
                 <option key={d} value={d}>
                   {d}
                 </option>

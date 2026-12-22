@@ -1,6 +1,9 @@
-import { randomInt } from "crypto";
+import { randomBytes } from "crypto";
 import { db } from "../../database/postgres";
 import { env } from "../../config/env";
+import { AppError } from "../../common/errors/AppError";
+import { HTTP_STATUS } from "../../common/constants/httpStatus";
+import { ensureReportSecuritySchema } from "../pdf-engine/reportSecurity.schema";
 import {
   BarcodeStickerPayload,
   OrderBooking,
@@ -27,10 +30,19 @@ export const buildBarcodeStickerPayloads = (
     heightInches: 1
   }));
 
-export const generateReportPasscode = (): string => String(randomInt(100000, 999999));
+/** 160-bit opaque magic-link secret (base64url, 27 chars). */
+export const generateReportPasscode = (): string => randomBytes(20).toString("base64url");
 
-export const reportViewUrl = (passcode: string): string =>
-  `${env.publicWebBaseUrl.replace(/\/$/, "")}/report-view/${passcode}`;
+/** Codes issued before the 160-bit format (6-digit numeric) are treated as invalid and re-issued. */
+const MIN_PASSCODE_LENGTH = 20;
+export const isStrongReportPasscode = (passcode: string | null | undefined): passcode is string =>
+  typeof passcode === "string" && passcode.length >= MIN_PASSCODE_LENGTH;
+
+export const REPORT_PASSCODE_TTL_DAYS = Math.max(1, Number(process.env.REPORT_PASSCODE_TTL_DAYS ?? "30") || 30);
+export const REPORT_PASSCODE_MAX_FAILURES = 5;
+
+export const reportViewUrl = (passcode: string, tenantId: string): string =>
+  `${env.publicWebBaseUrl.replace(/\/$/, "")}/report-view/${encodeURIComponent(passcode)}?lab=${encodeURIComponent(tenantId)}`;
 
 export const getOrderPipelineStatus = async (tenantId: string, orderId: string): Promise<OrderPipelineStatus> => {
   const orderRow = (
@@ -43,7 +55,7 @@ export const getOrderPipelineStatus = async (tenantId: string, orderId: string):
     )
   ).rows[0];
   if (!orderRow) {
-    throw new Error("ORDER_NOT_FOUND");
+    throw new AppError("Order not found", HTTP_STATUS.NOT_FOUND, "ORDER_NOT_FOUND");
   }
 
   const samples = (
@@ -157,16 +169,30 @@ export const finalizeOrderVerification = async (
   ).rows[0]?.c as number;
   if (pending > 0) return null;
 
+  await ensureReportSecuritySchema();
   const existing = (
-    await db.query(`SELECT report_passcode FROM order_bookings WHERE tenant_id = $1 AND id = $2`, [tenantId, orderId])
+    await db.query(
+      `SELECT report_passcode,
+              (report_passcode_expires_at IS NOT NULL AND report_passcode_expires_at > NOW()) AS passcode_live,
+              report_passcode_locked_at
+       FROM order_bookings WHERE tenant_id = $1 AND id = $2`,
+      [tenantId, orderId]
+    )
   ).rows[0];
   let passcode = existing?.report_passcode as string | null;
-  if (!passcode) {
+  const reusable = isStrongReportPasscode(passcode) && existing?.passcode_live === true && !existing?.report_passcode_locked_at;
+  if (!reusable) {
     passcode = generateReportPasscode();
     await db.query(
-      `UPDATE order_bookings SET report_passcode = $3, status = 'COMPLETED', updated_at = NOW()
+      `UPDATE order_bookings
+       SET report_passcode = $3,
+           report_passcode_expires_at = NOW() + make_interval(days => $4::int),
+           report_passcode_failed_attempts = 0,
+           report_passcode_locked_at = NULL,
+           status = 'COMPLETED',
+           updated_at = NOW()
        WHERE tenant_id = $1 AND id = $2`,
-      [tenantId, orderId, passcode]
+      [tenantId, orderId, passcode, REPORT_PASSCODE_TTL_DAYS]
     );
   } else {
     await db.query(
@@ -174,7 +200,8 @@ export const finalizeOrderVerification = async (
       [tenantId, orderId]
     );
   }
-  return { passcode, reportViewUrl: reportViewUrl(passcode) };
+  const issued = passcode as string;
+  return { passcode: issued, reportViewUrl: reportViewUrl(issued, tenantId) };
 };
 
 export const markReportDispatched = async (tenantId: string, orderId: string): Promise<void> => {
@@ -185,17 +212,41 @@ export const markReportDispatched = async (tenantId: string, orderId: string): P
   );
 };
 
+export type PasscodeResolution = {
+  tenantId: string;
+  orderId: string;
+  orderNumber: string;
+  patientName: string;
+  patientPhone: string | null;
+  patientDob: string | null;
+  locked: boolean;
+};
+
+/**
+ * Resolves a magic-link passcode inside one tenant only. Expired, legacy (short) and
+ * non-completed codes resolve to null.
+ */
 export const resolveOrderByPasscode = async (
+  tenantId: string,
   passcode: string
-): Promise<{ tenantId: string; orderId: string; orderNumber: string; patientName: string } | null> => {
+): Promise<PasscodeResolution | null> => {
+  const code = passcode.trim();
+  if (!tenantId || !isStrongReportPasscode(code)) return null;
+  await ensureReportSecuritySchema();
   const row = (
     await db.query(
-      `SELECT o.tenant_id, o.id, o.order_number, p.name AS patient_name
+      `SELECT o.tenant_id, o.id, o.order_number, o.report_passcode_locked_at,
+              p.name AS patient_name, p.phone AS patient_phone,
+              to_char(p.date_of_birth, 'YYYY-MM-DD') AS patient_dob
        FROM order_bookings o
-       JOIN patients p ON p.id = o.patient_id
-       WHERE o.report_passcode = $1 AND o.status = 'COMPLETED'
+       JOIN patients p ON p.id = o.patient_id AND p.tenant_id = o.tenant_id
+       WHERE o.tenant_id = $1
+         AND o.report_passcode = $2
+         AND o.status = 'COMPLETED'
+         AND o.report_passcode_expires_at IS NOT NULL
+         AND o.report_passcode_expires_at > NOW()
        LIMIT 1`,
-      [passcode.trim()]
+      [tenantId, code]
     )
   ).rows[0];
   if (!row) return null;
@@ -203,6 +254,34 @@ export const resolveOrderByPasscode = async (
     tenantId: row.tenant_id,
     orderId: row.id,
     orderNumber: row.order_number,
-    patientName: row.patient_name
+    patientName: row.patient_name,
+    patientPhone: (row.patient_phone as string | null) ?? null,
+    patientDob: (row.patient_dob as string | null) ?? null,
+    locked: Boolean(row.report_passcode_locked_at)
   };
+};
+
+/** Counts a failed second-factor attempt; locks the passcode after REPORT_PASSCODE_MAX_FAILURES. */
+export const recordPasscodeFailure = async (tenantId: string, orderId: string): Promise<{ locked: boolean }> => {
+  const row = (
+    await db.query(
+      `UPDATE order_bookings
+       SET report_passcode_failed_attempts = report_passcode_failed_attempts + 1,
+           report_passcode_locked_at = CASE
+             WHEN report_passcode_failed_attempts + 1 >= $3 THEN COALESCE(report_passcode_locked_at, NOW())
+             ELSE report_passcode_locked_at
+           END
+       WHERE tenant_id = $1 AND id = $2
+       RETURNING report_passcode_locked_at`,
+      [tenantId, orderId, REPORT_PASSCODE_MAX_FAILURES]
+    )
+  ).rows[0];
+  return { locked: Boolean(row?.report_passcode_locked_at) };
+};
+
+export const resetPasscodeFailures = async (tenantId: string, orderId: string): Promise<void> => {
+  await db.query(
+    `UPDATE order_bookings SET report_passcode_failed_attempts = 0 WHERE tenant_id = $1 AND id = $2`,
+    [tenantId, orderId]
+  );
 };

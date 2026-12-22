@@ -5,18 +5,25 @@ import { env } from "../../config/env";
 import { nablPdfEngine } from "../pdf-engine/nablPdf.engine";
 import { paymentService } from "../payment/application/payment.service";
 
+/** Either one tenant, or every tenant (platform SUPER_ADMIN route only). */
+export type ReportGenerationScope =
+  | { tenantId: string; allTenants?: false; userId?: string }
+  | { allTenants: true; tenantId?: undefined; userId?: string };
+
 export interface OperationsService {
-  triggerReportGeneration(input?: {
-    tenantId?: string;
-    userId?: string;
-  }): Promise<{ message: string; reportsGenerated: number; mode: "live" | "mock"; detail?: string }>;
+  triggerReportGeneration(input: ReportGenerationScope): Promise<{
+    message: string;
+    reportsGenerated: number;
+    mode: "live" | "mock";
+    detail?: string;
+  }>;
   triggerPaymentProcess(): Promise<{
     message: string;
     paymentsProcessed: number;
     mode: "live" | "mock";
     detail?: string;
   }>;
-  getOperationsStatus(): Promise<{
+  getOperationsStatus(tenantId: string): Promise<{
     lastReportRun: string | null;
     lastPaymentRun: string | null;
     pendingReports: number;
@@ -52,10 +59,9 @@ const recordJobRun = async (input: {
 };
 
 class OperationsServiceImpl implements OperationsService {
-  async triggerReportGeneration(input?: {
-    tenantId?: string;
-    userId?: string;
-  }): Promise<{ message: string; reportsGenerated: number; mode: "live" | "mock"; detail?: string }> {
+  async triggerReportGeneration(
+    input: ReportGenerationScope
+  ): Promise<{ message: string; reportsGenerated: number; mode: "live" | "mock"; detail?: string }> {
     if (!env.databaseUrl) {
       return {
         message: "Database not configured — report job not run",
@@ -65,10 +71,13 @@ class OperationsServiceImpl implements OperationsService {
       };
     }
 
-    const tenantFilter = input?.tenantId;
-    const userId = input?.userId ?? "SYSTEM_OPERATIONS";
+    const tenantFilter = input.allTenants ? null : input.tenantId;
+    if (!input.allTenants && !tenantFilter) {
+      throw new Error("tenantId required for tenant-scoped report generation");
+    }
+    const userId = input.userId ?? "SYSTEM_OPERATIONS";
 
-    // Verified pathologist results with no order_reports row yet
+    // Fully verified orders (no pending results) that have no order_reports row yet
     const pending = await db.query(
       `SELECT DISTINCT lr.tenant_id, lr.order_id
        FROM lab_results lr
@@ -76,9 +85,14 @@ class OperationsServiceImpl implements OperationsService {
          ON r.tenant_id = lr.tenant_id AND r.order_id = lr.order_id
        WHERE lr.status IN ('PATHOLOGIST_VERIFIED', 'VERIFIED')
          AND r.id IS NULL
-         ${tenantFilter ? "AND lr.tenant_id = $1" : ""}
+         AND NOT EXISTS (
+           SELECT 1 FROM lab_results p
+           WHERE p.tenant_id = lr.tenant_id AND p.order_id = lr.order_id
+             AND p.status NOT IN ('PATHOLOGIST_VERIFIED', 'VERIFIED', 'REJECTED')
+         )
+         AND ($1::text IS NULL OR lr.tenant_id = $1)
        LIMIT 50`,
-      tenantFilter ? [tenantFilter] : []
+      [tenantFilter]
     );
 
     let generated = 0;
@@ -153,7 +167,7 @@ class OperationsServiceImpl implements OperationsService {
     };
   }
 
-  async getOperationsStatus(): Promise<{
+  async getOperationsStatus(tenantId: string): Promise<{
     lastReportRun: string | null;
     lastPaymentRun: string | null;
     pendingReports: number;
@@ -167,10 +181,14 @@ class OperationsServiceImpl implements OperationsService {
 
     if (env.databaseUrl) {
       try {
+        // This tenant's report runs; payment reconciliation is platform-wide (tenant_id NULL).
         const runs = await db.query(
           `SELECT DISTINCT ON (job_type) job_type, finished_at
            FROM operations_job_runs
-           ORDER BY job_type, finished_at DESC`
+           WHERE (job_type = 'REPORT_GENERATION' AND tenant_id = $1)
+              OR (job_type = 'PAYMENT_PROCESS' AND tenant_id IS NULL)
+           ORDER BY job_type, finished_at DESC`,
+          [tenantId]
         );
         for (const row of runs.rows) {
           const iso =
@@ -192,9 +210,16 @@ class OperationsServiceImpl implements OperationsService {
              FROM lab_results lr
              LEFT JOIN order_reports r
                ON r.tenant_id = lr.tenant_id AND r.order_id = lr.order_id
-             WHERE lr.status IN ('PATHOLOGIST_VERIFIED', 'VERIFIED')
+             WHERE lr.tenant_id = $1
+               AND lr.status IN ('PATHOLOGIST_VERIFIED', 'VERIFIED')
                AND r.id IS NULL
-           ) pending`
+               AND NOT EXISTS (
+                 SELECT 1 FROM lab_results p
+                 WHERE p.tenant_id = lr.tenant_id AND p.order_id = lr.order_id
+                   AND p.status NOT IN ('PATHOLOGIST_VERIFIED', 'VERIFIED', 'REJECTED')
+               )
+           ) pending`,
+          [tenantId]
         );
         pendingReports = reports.rows[0]?.c ?? 0;
       } catch {
@@ -205,9 +230,11 @@ class OperationsServiceImpl implements OperationsService {
         const payments = await db.query(
           `SELECT COUNT(*)::int AS c
            FROM payment_transactions
-           WHERE method IN ('ONLINE', 'ONLINE_GATEWAY')
+           WHERE tenant_id = $1
+             AND method IN ('ONLINE', 'ONLINE_GATEWAY')
              AND status = 'PENDING'
-             AND created_at < NOW() - INTERVAL '15 minutes'`
+             AND created_at < NOW() - INTERVAL '15 minutes'`,
+          [tenantId]
         );
         pendingPayments = payments.rows[0]?.c ?? 0;
       } catch {

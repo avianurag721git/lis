@@ -12,6 +12,12 @@ export const testIdParams = z.object({
   })
 });
 
+export const packageIdParams = z.object({
+  params: z.object({
+    packageId: z.string().uuid()
+  })
+});
+
 export const parameterIdParams = z.object({
   params: z.object({
     parameterId: z.string().uuid()
@@ -27,49 +33,91 @@ export const createDepartmentSchema = z.object({
 export const createTestSchema = z.object({
   body: z.object({
     name: z.string().min(2).max(120),
-    code: z.string().max(30).optional().nullable()
+    code: z.string().max(30).optional().nullable(),
+    priceMinor: z.number().int().min(0).optional(),
+    sampleType: z.string().min(1).max(60).optional(),
+    tubeColor: z.string().min(1).max(40).optional()
   })
 });
+
+export const updateTestSchema = z.object({
+  body: z.object({
+    name: z.string().min(2).max(120).optional(),
+    code: z.string().max(30).optional().nullable(),
+    priceMinor: z.number().int().min(0).optional(),
+    sampleType: z.string().min(1).max(60).optional(),
+    tubeColor: z.string().min(1).max(40).optional()
+  })
+});
+
+export const upsertPackageSchema = z.object({
+  body: z.object({
+    name: z.string().min(2).max(120),
+    code: z.string().max(30).optional().nullable(),
+    priceMinor: z.number().int().min(0),
+    testIds: z.array(z.string().uuid()).min(1)
+  })
+});
+
+const rangeRuleBody = z
+  .object({
+    gender: z.enum(["ALL", "MALE", "FEMALE", "OTHER"]),
+    ageMin: z.number().min(0).max(120).nullable(),
+    ageMax: z.number().min(0).max(120).nullable(),
+    ageMinDays: z.number().int().min(0).max(44000).nullable().optional(),
+    ageMaxDays: z.number().int().min(0).max(44000).nullable().optional(),
+    normalMin: z.number().nullable(),
+    normalMax: z.number().nullable()
+  })
+  .refine((r) => r.ageMin == null || r.ageMax == null || r.ageMin <= r.ageMax, {
+    message: "ageMin must be <= ageMax"
+  })
+  .refine((r) => r.normalMin == null || r.normalMax == null || r.normalMin <= r.normalMax, {
+    message: "normalMin must be <= normalMax"
+  });
 
 export const createParameterSchema = z.object({
-  body: z.object({
-    name: z.string().min(1).max(120),
-    unit: z.string().max(40).optional().nullable(),
-    valueType: z.enum(["NUMERIC", "TEXT"]).optional(),
-    inputType: z.enum(["NUMERIC", "DROPDOWN", "TEXT", "FORMULA"]).optional(),
-    formula: z.string().max(500).optional().nullable(),
-    formulaAlias: z.string().max(80).optional().nullable(),
-    dropdownOptions: z.array(z.string().max(80)).optional(),
-    criticalLow: z.number().nullable().optional(),
-    criticalHigh: z.number().nullable().optional(),
-    methodology: z.string().max(200).optional().nullable(),
-    analyzerCode: z.string().max(80).optional().nullable()
-  })
-});
-
-const rangeRuleBody = z.object({
-  gender: z.enum(["ALL", "MALE", "FEMALE", "OTHER"]),
-  ageMin: z.number().min(0).max(120).nullable(),
-  ageMax: z.number().min(0).max(120).nullable(),
-  normalMin: z.number().nullable(),
-  normalMax: z.number().nullable()
+  body: z
+    .object({
+      name: z.string().min(1).max(120),
+      unit: z.string().max(40).optional().nullable(),
+      valueType: z.enum(["NUMERIC", "TEXT"]).optional(),
+      inputType: z.enum(["NUMERIC", "DROPDOWN", "TEXT", "FORMULA"]).optional(),
+      formula: z.string().max(500).optional().nullable(),
+      formulaAlias: z.string().max(80).optional().nullable(),
+      dropdownOptions: z.array(z.string().max(80)).optional(),
+      criticalLow: z.number().nullable().optional(),
+      criticalHigh: z.number().nullable().optional(),
+      methodology: z.string().max(200).optional().nullable(),
+      analyzerCode: z.string().max(80).optional().nullable()
+    })
+    .refine(
+      (b) => b.criticalLow == null || b.criticalHigh == null || b.criticalLow < b.criticalHigh,
+      { message: "criticalLow must be < criticalHigh" }
+    )
 });
 
 export const createParameterForTestSchema = z.object({
-  body: z.object({
-    name: z.string().min(1).max(120),
-    unit: z.string().max(40).optional().nullable(),
-    inputType: z.enum(["NUMERIC", "DROPDOWN", "TEXT", "FORMULA"]).optional(),
-    formula: z.string().max(500).optional().nullable(),
-    formulaAlias: z.string().max(80).optional().nullable(),
-    dropdownOptions: z.array(z.string().max(80)).optional(),
-    criticalLow: z.number().nullable().optional(),
-    criticalHigh: z.number().nullable().optional(),
-    methodology: z.string().max(200).optional().nullable(),
-    analyzerCode: z.string().max(80).optional().nullable(),
-    sortIndex: z.number().int().min(0).max(1000).optional(),
-    ranges: z.array(rangeRuleBody).optional()
-  })
+  body: z
+    .object({
+      name: z.string().min(1).max(120),
+      unit: z.string().max(40).optional().nullable(),
+      inputType: z.enum(["NUMERIC", "DROPDOWN", "TEXT", "FORMULA"]).optional(),
+      formula: z.string().max(500).optional().nullable(),
+      formulaAlias: z.string().max(80).optional().nullable(),
+      dropdownOptions: z.array(z.string().max(80)).optional(),
+      criticalLow: z.number().nullable().optional(),
+      criticalHigh: z.number().nullable().optional(),
+      methodology: z.string().max(200).optional().nullable(),
+      analyzerCode: z.string().max(80).optional().nullable(),
+      sortIndex: z.number().int().min(0).max(1000).optional(),
+      reuseExisting: z.boolean().optional(),
+      ranges: z.array(rangeRuleBody).optional()
+    })
+    .refine(
+      (b) => b.criticalLow == null || b.criticalHigh == null || b.criticalLow < b.criticalHigh,
+      { message: "criticalLow must be < criticalHigh" }
+    )
 });
 
 export const saveParameterStudioSchema = z.object({
@@ -87,15 +135,21 @@ export const saveParameterStudioSchema = z.object({
         methodology: z.string().max(200).nullable().optional(),
         analyzerCode: z.string().max(80).nullable().optional()
       })
+      .refine(
+        (b) => b.criticalLow == null || b.criticalHigh == null || b.criticalLow < b.criticalHigh,
+        { message: "criticalLow must be < criticalHigh" }
+      )
       .optional(),
-    ranges: z.array(rangeRuleBody).optional()
+    ranges: z.array(rangeRuleBody).optional(),
+    testId: z.string().uuid().optional(),
+    applyToAllTests: z.boolean().optional()
   })
 });
 
 export const previewFormulaSchema = z.object({
   body: z.object({
     formula: z.string().min(1).max(500),
-    values: z.record(z.string(), z.number())
+    values: z.record(z.string(), z.union([z.number(), z.string(), z.null()]))
   })
 });
 
@@ -108,17 +162,6 @@ export const assignParameterSchema = z.object({
 
 export const replaceRangesSchema = z.object({
   body: z.object({
-    rules: z
-      .array(
-        z.object({
-          gender: z.enum(["ALL", "MALE", "FEMALE", "OTHER"]),
-          ageMin: z.number().min(0).max(120).nullable(),
-          ageMax: z.number().min(0).max(120).nullable(),
-          normalMin: z.number().nullable(),
-          normalMax: z.number().nullable()
-        })
-      )
-      .min(0)
+    rules: z.array(rangeRuleBody).min(0)
   })
 });
-

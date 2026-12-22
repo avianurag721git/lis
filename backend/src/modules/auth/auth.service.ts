@@ -1,5 +1,5 @@
 import bcrypt from "bcryptjs";
-import jwt, { type SignOptions } from "jsonwebtoken";
+import jwt from "jsonwebtoken";
 import { randomUUID } from "crypto";
 import { AppError } from "../../common/errors/AppError";
 import { HTTP_STATUS } from "../../common/constants/httpStatus";
@@ -7,20 +7,25 @@ import { logger } from "../../common/logger/logger";
 import { env } from "../../config/env";
 import { tokenBlacklist } from "../../common/security/tokenBlacklist";
 import { runQaDatabaseSeed } from "../../database/qaSeed";
-import { JwtPayload, PublicUser, RegisterRole, User, UserRole } from "./auth.types";
+import { db } from "../../database/postgres";
+import type { JwtPayload, PublicUser, RegisterRole, User, UserRole } from "./auth.types";
 import {
   normalizeRole,
   Permission,
   resolveEffectivePermissions,
-  ROLE_DEFAULT_PERMISSIONS,
-  LabUserRole
+  ROLE_DEFAULT_PERMISSIONS
 } from "./permissions";
 import {
-  hydrateAuthUsersFromDatabase,
-  loadPersistedAuthUsersFromFile,
-  persistAuthUsersToFile,
+  findAuthUserByEmailInDatabase,
+  findAuthUserByIdInDatabase,
+  insertAuthUserIfAbsent,
+  loadAuthUsersFromDatabase,
   upsertAuthUserInDatabase
 } from "./auth.userStore";
+
+export const TOKEN_ISSUER = "lis-api";
+export const TOKEN_AUDIENCE = "lis-web";
+const USER_CACHE_TTL_MS = 60_000;
 
 type RegisterInput = {
   tenantId: string;
@@ -47,47 +52,134 @@ type AuthResult = AuthTokens & {
 };
 
 type AccessClaims = JwtPayload & { jti: string; exp?: number };
-type RefreshClaims = JwtPayload & { jti: string; typ: "refresh"; exp?: number };
+type RefreshClaims = { sub: string; tenantId: string; jti: string; typ: "refresh"; exp?: number };
 
-const users = new Map<string, User>();
-const usersByEmailAndTenant = new Map<string, string>();
-const emailTenantKey = (tenantId: string, email: string): string => `${tenantId}:${email.toLowerCase()}`;
+/* ------------------------------------------------------------------ */
+/* User cache: Postgres is authoritative; the cache only avoids a DB  */
+/* round-trip per request and is refreshed after TTL.                 */
+/* ------------------------------------------------------------------ */
 
-const rememberUser = (user: User): void => {
-  users.set(user.id, user);
-  usersByEmailAndTenant.set(emailTenantKey(user.tenantId, user.email), user.id);
-  // Sync JSON backup; durable Postgres write is best-effort async
-  persistAuthUsersToFile(users.values());
-  void upsertAuthUserInDatabase(user).catch((err) => {
-    logger.warn({ err, userId: user.id }, "Failed to upsert auth user in Postgres");
-  });
+type CachedUser = { user: User; loadedAt: number };
+const userCache = new Map<string, CachedUser>();
+
+const cacheUser = (user: User): User => {
+  userCache.set(user.id, { user, loadedAt: Date.now() });
+  return user;
 };
 
-/** Cold-start from JSON until `initAuthUserCache()` hydrates from Postgres. */
-for (const user of loadPersistedAuthUsersFromFile()) {
-  users.set(user.id, user);
-  usersByEmailAndTenant.set(emailTenantKey(user.tenantId, user.email), user.id);
-}
-if (users.size > 0) {
-  logger.info({ count: users.size }, "Loaded persisted auth users (file)");
-}
+/** Synchronous read of the cached user. Only valid after `authenticate` has resolved the user. */
+export const getUserById = (id: string): User | undefined => userCache.get(id)?.user;
+
+/** Authoritative lookup: fresh cache hit, else Postgres. */
+export const resolveUserById = async (id: string): Promise<User | null> => {
+  const hit = userCache.get(id);
+  if (hit && (!env.databaseUrl || Date.now() - hit.loadedAt < USER_CACHE_TTL_MS)) {
+    return hit.user;
+  }
+  if (!env.databaseUrl) return null;
+  const user = await findAuthUserByIdInDatabase(id);
+  if (!user) {
+    userCache.delete(id);
+    return null;
+  }
+  return cacheUser(user);
+};
+
+/** Strict tenant + email lookup. No cross-tenant fallback. */
+const findUserByEmail = async (tenantId: string, email: string): Promise<User | null> => {
+  const normalized = email.trim().toLowerCase();
+  if (env.databaseUrl) {
+    const user = await findAuthUserByEmailInDatabase(tenantId, normalized);
+    return user ? cacheUser(user) : null;
+  }
+  for (const { user } of userCache.values()) {
+    if (user.tenantId === tenantId && user.email.toLowerCase() === normalized) return user;
+  }
+  return null;
+};
+
+/** Insert a new user. Returns false when (tenant, email) is already taken. */
+const insertUser = async (user: User): Promise<boolean> => {
+  if (env.databaseUrl) {
+    const inserted = await insertAuthUserIfAbsent(user);
+    if (inserted) cacheUser(user);
+    return inserted;
+  }
+  if (await findUserByEmail(user.tenantId, user.email)) return false;
+  cacheUser(user);
+  return true;
+};
+
+/* ------------------------------------------------------------------ */
+/* Refresh sessions: one row per issued refresh token (jti).          */
+/* ------------------------------------------------------------------ */
+
+const memorySessions = new Map<string, { userId: string; tenantId: string; expMs: number; revoked: boolean }>();
+
+const createSession = async (jti: string, userId: string, tenantId: string, expUnixSec: number): Promise<void> => {
+  if (!env.databaseUrl) {
+    memorySessions.set(jti, { userId, tenantId, expMs: expUnixSec * 1000, revoked: false });
+    return;
+  }
+  await db.query(
+    `INSERT INTO auth_refresh_sessions (jti, user_id, tenant_id, expires_at)
+     VALUES ($1, $2, $3, to_timestamp($4))`,
+    [jti, userId, tenantId, expUnixSec]
+  );
+};
 
 /**
- * Replace in-memory cache with Postgres (migrating JSON → PG when the table is empty).
- * Call after `ensureLabOpsSchema()` so `auth_users` exists.
+ * Atomically marks a session as used. Returns the owning user id on success.
+ * Returns "REUSED" when the token was already consumed (possible theft), in which
+ * case every session for that user is revoked. Returns null when unknown or expired.
  */
-export const initAuthUserCache = async (): Promise<void> => {
-  const hydrated = await hydrateAuthUsersFromDatabase();
-  users.clear();
-  usersByEmailAndTenant.clear();
-  for (const user of hydrated) {
-    users.set(user.id, user);
-    usersByEmailAndTenant.set(emailTenantKey(user.tenantId, user.email), user.id);
+const consumeSession = async (jti: string): Promise<{ userId: string } | "REUSED" | null> => {
+  if (!env.databaseUrl) {
+    const s = memorySessions.get(jti);
+    if (!s || s.expMs <= Date.now()) return null;
+    if (s.revoked) {
+      for (const [k, v] of memorySessions) if (v.userId === s.userId) v.revoked = true;
+      return "REUSED";
+    }
+    s.revoked = true;
+    return { userId: s.userId };
   }
-  if (hydrated.length > 0) {
-    logger.info({ count: hydrated.length }, "Auth user cache hydrated from durable store");
+  const consumed = await db.query(
+    `UPDATE auth_refresh_sessions SET revoked_at = NOW()
+     WHERE jti = $1 AND revoked_at IS NULL AND expires_at > NOW()
+     RETURNING user_id`,
+    [jti]
+  );
+  if (consumed.rows[0]) return { userId: String(consumed.rows[0].user_id) };
+
+  const existing = await db.query(`SELECT user_id, revoked_at FROM auth_refresh_sessions WHERE jti = $1`, [jti]);
+  const row = existing.rows[0];
+  if (row?.revoked_at) {
+    await db.query(
+      `UPDATE auth_refresh_sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL`,
+      [row.user_id]
+    );
+    logger.warn({ userId: row.user_id }, "Refresh token reuse detected; all sessions revoked");
+    return "REUSED";
   }
+  return null;
 };
+
+const revokeSession = async (jti: string, userId: string): Promise<void> => {
+  if (!env.databaseUrl) {
+    const s = memorySessions.get(jti);
+    if (s && s.userId === userId) s.revoked = true;
+    return;
+  }
+  await db.query(
+    `UPDATE auth_refresh_sessions SET revoked_at = NOW() WHERE jti = $1 AND user_id = $2 AND revoked_at IS NULL`,
+    [jti, userId]
+  );
+};
+
+/* ------------------------------------------------------------------ */
+/* Tokens                                                             */
+/* ------------------------------------------------------------------ */
 
 const toPublicUser = (user: User): PublicUser => {
   const effectivePermissions = resolveEffectivePermissions(user);
@@ -108,39 +200,70 @@ const defaultPermissionsForRole = (role: RegisterRole | UserRole): Permission[] 
   return [...ROLE_DEFAULT_PERMISSIONS[labRole]];
 };
 
-const issueTokens = (payload: JwtPayload): AuthTokens => {
+const buildAccessPayload = (user: User): JwtPayload => ({
+  sub: user.id,
+  email: user.email,
+  role: user.role,
+  tenantId: user.tenantId,
+  permissions: resolveEffectivePermissions(user)
+});
+
+/** Issues an access token and a session-bound refresh token for one device. */
+const issueSession = async (user: User): Promise<AuthTokens> => {
   const accessJti = randomUUID();
   const refreshJti = randomUUID();
-  const accessToken = jwt.sign({ ...payload, jti: accessJti }, env.jwtAccessSecret, {
-    expiresIn: (env.jwtAccessExpiresIn as any)
-  });
-  const refreshToken = jwt.sign({ ...payload, jti: refreshJti, typ: "refresh" }, env.jwtRefreshSecret, {
-    expiresIn: (env.jwtRefreshExpiresIn as any)
-  });
-
+  const accessOptions: jwt.SignOptions = {
+    expiresIn: env.jwtAccessExpiresIn as any,
+    issuer: TOKEN_ISSUER,
+    audience: TOKEN_AUDIENCE
+  };
+  const refreshOptions: jwt.SignOptions = {
+    expiresIn: env.jwtRefreshExpiresIn as any,
+    issuer: TOKEN_ISSUER,
+    audience: TOKEN_AUDIENCE
+  };
+  const accessToken = jwt.sign({ ...buildAccessPayload(user), jti: accessJti }, env.jwtAccessSecret, accessOptions);
+  const refreshToken = jwt.sign(
+    { sub: user.id, tenantId: user.tenantId, jti: refreshJti, typ: "refresh" },
+    env.jwtRefreshSecret,
+    refreshOptions
+  );
+  const exp = (jwt.decode(refreshToken) as RefreshClaims | null)?.exp;
+  if (!exp) {
+    throw new AppError("Failed to issue session", HTTP_STATUS.INTERNAL_SERVER_ERROR, "SESSION_ISSUE_FAILED");
+  }
+  await createSession(refreshJti, user.id, user.tenantId, exp);
   return { accessToken, refreshToken, accessExpiresIn: env.jwtAccessExpiresIn };
 };
 
-const hashRefreshToken = async (refreshToken: string): Promise<string> => bcrypt.hash(refreshToken, 10);
+/* Dummy hash so a missing user costs the same bcrypt time as a wrong password. */
+const DUMMY_HASH = bcrypt.hashSync("timing-equalisation-only", 12);
 
-const getUserByEmail = (tenantId: string, email: string): User | undefined => {
-  const userId = usersByEmailAndTenant.get(emailTenantKey(tenantId, email));
-  return userId ? users.get(userId) : undefined;
+/* ------------------------------------------------------------------ */
+/* Startup                                                            */
+/* ------------------------------------------------------------------ */
+
+/** Warms the cache from Postgres. Called after the schema exists. */
+export const initAuthUserCache = async (): Promise<void> => {
+  if (!env.databaseUrl) {
+    logger.warn("DATABASE_URL not set: auth users are kept in memory only (dev mode)");
+    return;
+  }
+  const users = await loadAuthUsersFromDatabase();
+  for (const user of users) cacheUser(user);
+  logger.info({ count: users.length }, "Auth user cache loaded from Postgres");
 };
 
-export const getUserIdByEmail = (tenantId: string, email: string): string | undefined =>
-  getUserByEmail(tenantId, email)?.id;
+/* ------------------------------------------------------------------ */
+/* Public API                                                         */
+/* ------------------------------------------------------------------ */
 
-const getUserById = (id: string): User | undefined => users.get(id);
+export const getUserIdByEmail = async (tenantId: string, email: string): Promise<string | undefined> =>
+  (await findUserByEmail(tenantId, email))?.id;
 
-export { getUserById };
-
-export const registerUser = async (input: RegisterInput): Promise<AuthResult> => {
-  const normalizedEmail = input.email.toLowerCase();
-  if (getUserByEmail(input.tenantId, normalizedEmail)) {
-    throw new AppError("Email already in use", HTTP_STATUS.CONFLICT, "EMAIL_EXISTS");
-  }
-
+/** Creates an account without issuing a session (used by platform provisioning). */
+export const createUserAccount = async (input: RegisterInput): Promise<PublicUser> => {
+  const normalizedEmail = input.email.trim().toLowerCase();
   const passwordHash = await bcrypt.hash(input.password, 12);
   const user: User = {
     id: randomUUID(),
@@ -153,193 +276,129 @@ export const registerUser = async (input: RegisterInput): Promise<AuthResult> =>
     refreshTokenHash: null,
     createdAt: new Date().toISOString()
   };
+  const inserted = await insertUser(user);
+  if (!inserted) {
+    throw new AppError("Email already in use", HTTP_STATUS.CONFLICT, "EMAIL_EXISTS");
+  }
+  return toPublicUser(user);
+};
 
-  const effectivePermissions = resolveEffectivePermissions(user);
-  const payload: JwtPayload = {
-    sub: user.id,
-    email: user.email,
-    role: user.role,
-    tenantId: user.tenantId,
-    permissions: effectivePermissions
-  };
-  const tokens = issueTokens(payload);
-  user.refreshTokenHash = await hashRefreshToken(tokens.refreshToken);
-  rememberUser(user);
-
+/** Self-service/staff registration: creates the account and starts a session for it. */
+export const registerUser = async (input: RegisterInput): Promise<AuthResult> => {
+  const created = await createUserAccount(input);
+  const user = await resolveUserById(created.id);
+  if (!user) {
+    throw new AppError("Registration failed", HTTP_STATUS.INTERNAL_SERVER_ERROR, "REGISTRATION_FAILED");
+  }
+  const tokens = await issueSession(user);
   return { user: toPublicUser(user), ...tokens };
 };
 
 export const loginUser = async (input: LoginInput): Promise<AuthResult> => {
-  let user = getUserByEmail(input.tenantId, input.email);
-
-  // Resilient multi-tenant resolution: If user is not found in selected tenant,
-  // check if this is a platform SUPER_ADMIN or uniquely belongs to another lab tenant
-  if (!user) {
-    const platformAdmin = getUserByEmail("platform", input.email);
-    if (platformAdmin && normalizeRole(platformAdmin.role) === "SUPER_ADMIN") {
-      user = platformAdmin;
-    } else {
-      const matches = Array.from(users.values()).filter(
-        (u) => u.email.toLowerCase() === input.email.toLowerCase()
-      );
-      if (matches.length === 1) {
-        user = matches[0];
-      }
-    }
-  }
-
-  if (!user) {
+  // Strict: the email must exist inside the selected tenant. No cross-tenant guessing.
+  const user = await findUserByEmail(input.tenantId, input.email);
+  const passwordMatches = await bcrypt.compare(input.password, user?.passwordHash ?? DUMMY_HASH);
+  if (!user || !passwordMatches) {
     throw new AppError("Invalid credentials", HTTP_STATUS.UNAUTHORIZED, "INVALID_CREDENTIALS");
   }
-
-  const passwordMatches = await bcrypt.compare(input.password, user.passwordHash);
-  if (!passwordMatches) {
-    throw new AppError("Invalid credentials", HTTP_STATUS.UNAUTHORIZED, "INVALID_CREDENTIALS");
-  }
-
-  const effectivePermissions = resolveEffectivePermissions(user);
-  const payload: JwtPayload = {
-    sub: user.id,
-    email: user.email,
-    role: user.role,
-    tenantId: user.tenantId,
-    permissions: effectivePermissions
-  };
-  const tokens = issueTokens(payload);
-  user.refreshTokenHash = await hashRefreshToken(tokens.refreshToken);
-  rememberUser(user);
-
+  const tokens = await issueSession(user);
   return { user: toPublicUser(user), ...tokens };
 };
 
 export const refreshAccessToken = async (refreshToken: string): Promise<AuthTokens> => {
   let decoded: RefreshClaims;
   try {
-    decoded = jwt.verify(refreshToken, env.jwtRefreshSecret) as RefreshClaims;
+    decoded = jwt.verify(refreshToken, env.jwtRefreshSecret, {
+      issuer: TOKEN_ISSUER,
+      audience: TOKEN_AUDIENCE
+    }) as RefreshClaims;
   } catch {
     throw new AppError("Invalid refresh token", HTTP_STATUS.UNAUTHORIZED, "INVALID_REFRESH_TOKEN");
   }
-
-  if (decoded.jti && (await tokenBlacklist.isRevoked(decoded.jti))) {
-    throw new AppError("Refresh token revoked", HTTP_STATUS.UNAUTHORIZED, "REFRESH_TOKEN_REVOKED");
-  }
-  if (await tokenBlacklist.isRevoked(tokenBlacklist.hashToken(refreshToken))) {
-    throw new AppError("Refresh token revoked", HTTP_STATUS.UNAUTHORIZED, "REFRESH_TOKEN_REVOKED");
+  if (decoded.typ !== "refresh" || !decoded.jti || !decoded.sub) {
+    throw new AppError("Invalid refresh token", HTTP_STATUS.UNAUTHORIZED, "INVALID_REFRESH_TOKEN");
   }
 
-  const user = getUserById(decoded.sub);
-  if (!user || !user.refreshTokenHash) {
+  const consumed = await consumeSession(decoded.jti);
+  if (consumed === "REUSED") {
+    throw new AppError("Refresh token revoked", HTTP_STATUS.UNAUTHORIZED, "REFRESH_TOKEN_REVOKED");
+  }
+  if (!consumed || consumed.userId !== decoded.sub) {
+    throw new AppError("Refresh token revoked", HTTP_STATUS.UNAUTHORIZED, "REFRESH_TOKEN_REVOKED");
+  }
+
+  const user = await resolveUserById(decoded.sub);
+  if (!user || user.tenantId !== decoded.tenantId) {
     throw new AppError("Refresh token not recognized", HTTP_STATUS.UNAUTHORIZED, "REFRESH_TOKEN_REVOKED");
   }
-
-  const refreshMatches = await bcrypt.compare(refreshToken, user.refreshTokenHash);
-  if (!refreshMatches) {
-    throw new AppError("Refresh token mismatch", HTTP_STATUS.UNAUTHORIZED, "REFRESH_TOKEN_MISMATCH");
-  }
-
-  // Rotate: blacklist previous refresh jti
-  if (decoded.jti && decoded.exp) {
-    await tokenBlacklist.revoke(decoded.jti, decoded.exp);
-  }
-
-  const payload: JwtPayload = {
-    sub: user.id,
-    email: user.email,
-    role: user.role,
-    tenantId: user.tenantId,
-    permissions: resolveEffectivePermissions(user)
-  };
-  const tokens = issueTokens(payload);
-  user.refreshTokenHash = await hashRefreshToken(tokens.refreshToken);
-  rememberUser(user);
-  return tokens;
+  return issueSession(user);
 };
 
 export const logoutUser = async (
   userId: string,
   opts?: { accessToken?: string | null; refreshToken?: string | null }
 ): Promise<void> => {
-  const user = getUserById(userId);
-  if (user) {
-    user.refreshTokenHash = null;
-    rememberUser(user);
-  }
-
-  if (opts?.accessToken) {
-    try {
-      const decoded = jwt.decode(opts.accessToken) as AccessClaims | null;
-      if (decoded?.jti && decoded.exp) {
-        await tokenBlacklist.revoke(decoded.jti, decoded.exp);
-      }
-    } catch {
-      /* ignore */
+  if (opts?.refreshToken) {
+    const decoded = jwt.decode(opts.refreshToken) as RefreshClaims | null;
+    if (decoded?.jti) {
+      await revokeSession(decoded.jti, userId);
     }
   }
 
-  if (opts?.refreshToken) {
-    try {
-      const decoded = jwt.decode(opts.refreshToken) as RefreshClaims | null;
-      if (decoded?.jti && decoded.exp) {
-        await tokenBlacklist.revoke(decoded.jti, decoded.exp);
-      } else {
-        const hash = tokenBlacklist.hashToken(opts.refreshToken);
-        await tokenBlacklist.revoke(hash, Math.floor(Date.now() / 1000) + 7 * 24 * 3600);
-      }
-    } catch {
-      /* ignore */
+  if (opts?.accessToken) {
+    const decoded = jwt.decode(opts.accessToken) as AccessClaims | null;
+    if (decoded?.jti && decoded.exp) {
+      await tokenBlacklist.revoke(decoded.jti, decoded.exp);
     }
   }
 };
 
 export const assertAccessTokenNotRevoked = async (token: string): Promise<JwtPayload> => {
-  const decoded = jwt.verify(token, env.jwtAccessSecret) as AccessClaims;
+  const decoded = jwt.verify(token, env.jwtAccessSecret, {
+    issuer: TOKEN_ISSUER,
+    audience: TOKEN_AUDIENCE
+  }) as AccessClaims;
   if (decoded.jti && (await tokenBlacklist.isRevoked(decoded.jti))) {
     throw new AppError("Token revoked", HTTP_STATUS.UNAUTHORIZED, "TOKEN_REVOKED");
   }
   return decoded;
 };
 
-/** Seed platform SUPER_ADMIN for SaaS management portal (dev/Docker only). */
+/**
+ * Creates a platform SUPER_ADMIN for the SaaS portal when demo seeding is enabled.
+ * Only creates the account if it does not exist; never resets an existing password.
+ */
 export const seedSuperAdminIfEnabled = async (): Promise<void> => {
   if (!env.authSeedDemoUser) return;
-  const email = "superadmin@platform.local".toLowerCase();
-  const tenantId = "platform";
-  if (getUserByEmail(tenantId, email)) return;
-
-  const passwordHash = await bcrypt.hash(env.authSeedPassword, 12);
-  const user: User = {
-    id: randomUUID(),
-    tenantId,
+  await upsertSuperAdminUser({
+    email: "superadmin@platform.local",
+    password: env.authSeedPassword,
     name: "Platform Super Admin",
-    email,
-    passwordHash,
-    role: "SUPER_ADMIN",
-    customPermissions: defaultPermissionsForRole("SUPER_ADMIN"),
-    refreshTokenHash: null,
-    createdAt: new Date().toISOString()
-  };
-  rememberUser(user);
-  logger.info({ email, tenantId }, "SUPER_ADMIN seed ready for SaaS portal");
+    tenantId: "platform"
+  });
+  logger.info({ tenantId: "platform" }, "SUPER_ADMIN seed ready for SaaS portal");
 };
 
-/** In-memory auth has no migration; optional seed for local/Docker login. */
-export const upsertDemoUser = async (input: RegisterInput): Promise<PublicUser> => {
-  return upsertSeedUser(input);
-};
-
-/** Idempotent seed user — creates or refreshes password hash for QA/production scripts. */
-export const upsertSeedUser = async (input: RegisterInput): Promise<PublicUser> => {
-  const normalizedEmail = input.email.toLowerCase();
-  const existing = getUserByEmail(input.tenantId, normalizedEmail);
-  const passwordHash = await bcrypt.hash(input.password, 12);
+/**
+ * Idempotent seed user. Creates the account when missing; for existing accounts it
+ * refreshes name, role and default permissions but NEVER overwrites the password.
+ */
+export const upsertSeedUser = async (
+  input: Omit<RegisterInput, "role"> & { role: RegisterRole | "SUPER_ADMIN" }
+): Promise<PublicUser> => {
+  const normalizedEmail = input.email.trim().toLowerCase();
+  const existing = await findUserByEmail(input.tenantId, normalizedEmail);
   if (existing) {
-    existing.passwordHash = passwordHash;
     existing.name = input.name.trim();
     existing.role = input.role;
-    existing.customPermissions = defaultPermissionsForRole(input.role);
-    rememberUser(existing);
+    existing.customPermissions = existing.customPermissions?.length
+      ? existing.customPermissions
+      : defaultPermissionsForRole(input.role);
+    await upsertAuthUserInDatabase(existing);
+    cacheUser(existing);
     return toPublicUser(existing);
   }
+  const passwordHash = await bcrypt.hash(input.password, 12);
   const user: User = {
     id: randomUUID(),
     tenantId: input.tenantId,
@@ -351,79 +410,66 @@ export const upsertSeedUser = async (input: RegisterInput): Promise<PublicUser> 
     refreshTokenHash: null,
     createdAt: new Date().toISOString()
   };
-  rememberUser(user);
+  await insertUser(user);
   return toPublicUser(user);
 };
 
-export const listTenantUsers = (tenantId: string): PublicUser[] =>
-  [...users.values()].filter((u) => u.tenantId === tenantId).map(toPublicUser);
+export const upsertDemoUser = async (input: RegisterInput): Promise<PublicUser> => upsertSeedUser(input);
+
+export const listTenantUsers = async (tenantId: string): Promise<PublicUser[]> => {
+  if (env.databaseUrl) {
+    const users = await loadAuthUsersFromDatabase(tenantId);
+    return users.map((u) => toPublicUser(cacheUser(u)));
+  }
+  return [...userCache.values()].map((c) => c.user).filter((u) => u.tenantId === tenantId).map(toPublicUser);
+};
 
 export const updateUserPermissions = async (userId: string, permissions: Permission[]): Promise<PublicUser> => {
-  const user = getUserById(userId);
+  const user = await resolveUserById(userId);
   if (!user) {
     throw new AppError("User not found", HTTP_STATUS.NOT_FOUND, "USER_NOT_FOUND");
   }
   user.customPermissions = [...permissions];
-  rememberUser(user);
+  await upsertAuthUserInDatabase(user);
+  cacheUser(user);
   return toPublicUser(user);
 };
 
 export const loadTenantPermissionOverrides = async (tenantId: string): Promise<void> => {
   const { userPermissionsRepository } = await import("../users/userPermissions.repository.js");
   const map = await userPermissionsRepository.loadAllForTenant(tenantId);
-  let changed = false;
   for (const [userId, permissions] of map.entries()) {
-    const user = getUserById(userId);
-    if (user) {
-      user.customPermissions = permissions;
-      users.set(userId, user);
-      changed = true;
-    }
-  }
-  if (changed) {
-    persistAuthUsersToFile(users.values());
-    for (const userId of map.keys()) {
-      const user = getUserById(userId);
-      if (user) {
-        void upsertAuthUserInDatabase(user).catch((err) => {
-          logger.warn({ err, userId }, "Failed to sync permission override to Postgres");
-        });
-      }
-    }
+    const user = await resolveUserById(userId);
+    if (!user || user.tenantId !== tenantId) continue;
+    user.customPermissions = permissions;
+    await upsertAuthUserInDatabase(user);
+    cacheUser(user);
   }
 };
 
+/** Applies stored permission overrides for every tenant that has users. */
+export const loadAllTenantPermissionOverrides = async (): Promise<void> => {
+  if (!env.databaseUrl) return;
+  const res = await db.query(`SELECT DISTINCT tenant_id FROM auth_users`);
+  for (const row of res.rows) {
+    await loadTenantPermissionOverrides(String(row.tenant_id));
+  }
+};
+
+/** Idempotent platform super-admin account. Same no-overwrite rule as `upsertSeedUser`. */
 export const upsertSuperAdminUser = async (input: {
   email: string;
   password: string;
   name: string;
   tenantId?: string;
-}): Promise<PublicUser> => {
-  const tenantId = input.tenantId ?? "platform";
-  const normalizedEmail = input.email.toLowerCase();
-  const existing = getUserByEmail(tenantId, normalizedEmail);
-  const passwordHash = await bcrypt.hash(input.password, 12);
-  if (existing) {
-    existing.passwordHash = passwordHash;
-    existing.name = input.name.trim();
-    existing.role = "SUPER_ADMIN";
-    rememberUser(existing);
-    return toPublicUser(existing);
-  }
-  const user: User = {
-    id: randomUUID(),
-    tenantId,
-    name: input.name.trim(),
-    email: normalizedEmail,
-    passwordHash,
-    role: "SUPER_ADMIN",
-    customPermissions: defaultPermissionsForRole("SUPER_ADMIN"),
-    refreshTokenHash: null,
-    createdAt: new Date().toISOString()
-  };
-  rememberUser(user);
-  return toPublicUser(user);
-};
+}): Promise<PublicUser> =>
+  upsertSeedUser({
+    tenantId: input.tenantId ?? "platform",
+    email: input.email,
+    password: input.password,
+    name: input.name,
+    role: "SUPER_ADMIN"
+  });
 
 export type QaDemoUserKey = "admin" | "receptionist" | "labtech" | "pathologist" | "phlebotomist" | "b2b";
 
@@ -456,31 +502,15 @@ export const seedQaDemoUsers = async (tenantId: string, password: string): Promi
   return ids;
 };
 
+/** Demo tenant users + QA catalog. Opt-in only (`AUTH_SEED_DEMO_USER=true`). */
 export const seedDemoAuthUserIfEnabled = async (): Promise<void> => {
   if (!env.authSeedDemoUser) {
     return;
   }
-  try {
-    const ids = await seedQaDemoUsers(env.authSeedTenantId, env.authSeedPassword);
-    await runQaDatabaseSeed(env.authSeedTenantId, ids.pathologist);
-    logger.info(
-      { tenantId: env.authSeedTenantId, users: Object.keys(ids) },
-      "AUTH_SEED_DEMO_USER: QA demo accounts and B2B seed ready"
-    );
-  } catch (err) {
-    if (err instanceof AppError && err.code === "EMAIL_EXISTS") {
-      logger.debug("AUTH_SEED_DEMO_USER: demo accounts already exist");
-      try {
-        await runQaDatabaseSeed(env.authSeedTenantId);
-        logger.info({ tenantId: env.authSeedTenantId }, "AUTH_SEED_DEMO_USER: QA B2B seed refreshed");
-      } catch (seedErr) {
-        logger.error({ err: seedErr }, "AUTH_SEED_DEMO_USER: QA B2B seed failed");
-      }
-      return;
-    }
-    throw err;
-  }
+  const ids = await seedQaDemoUsers(env.authSeedTenantId, env.authSeedPassword);
+  await runQaDatabaseSeed(env.authSeedTenantId, ids.pathologist);
+  logger.info(
+    { tenantId: env.authSeedTenantId, users: Object.keys(ids) },
+    "AUTH_SEED_DEMO_USER: QA demo accounts and B2B seed ready"
+  );
 };
-
-// silence unused import if role tree-shaken
-void (null as unknown as UserRole);

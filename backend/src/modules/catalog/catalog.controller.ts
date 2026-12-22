@@ -57,9 +57,84 @@ export const createTest = async (req: Request, res: Response, next: NextFunction
     const test = await catalogRepository.createTest(req.tenantId, {
       departmentId,
       name: req.body.name,
-      code: req.body.code ?? null
+      code: req.body.code ?? null,
+      ...(req.body.priceMinor !== undefined ? { priceMinor: req.body.priceMinor } : {}),
+      ...(req.body.sampleType !== undefined ? { sampleType: req.body.sampleType } : {}),
+      ...(req.body.tubeColor !== undefined ? { tubeColor: req.body.tubeColor } : {})
     });
     res.status(HTTP_STATUS.CREATED).json({ test });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const updateTest = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    if (!req.tenantId) {
+      throw new AppError("Tenant context missing", HTTP_STATUS.BAD_REQUEST, "TENANT_REQUIRED");
+    }
+    const testId = routeParam(req.params.testId);
+    if (!testId) {
+      throw new AppError("testId is required", HTTP_STATUS.BAD_REQUEST, "TEST_ID_REQUIRED");
+    }
+    const test = await catalogRepository.updateTest(req.tenantId, testId, req.body);
+    res.status(HTTP_STATUS.OK).json({ test });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const listPackages = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    if (!req.tenantId) {
+      throw new AppError("Tenant context missing", HTTP_STATUS.BAD_REQUEST, "TENANT_REQUIRED");
+    }
+    const packages = await catalogRepository.listPackages(req.tenantId);
+    res.status(HTTP_STATUS.OK).json({ packages });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const createPackage = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    if (!req.tenantId) {
+      throw new AppError("Tenant context missing", HTTP_STATUS.BAD_REQUEST, "TENANT_REQUIRED");
+    }
+    const pkg = await catalogRepository.createPackage(req.tenantId, req.body);
+    res.status(HTTP_STATUS.CREATED).json({ package: pkg });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const updatePackage = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    if (!req.tenantId) {
+      throw new AppError("Tenant context missing", HTTP_STATUS.BAD_REQUEST, "TENANT_REQUIRED");
+    }
+    const packageId = routeParam(req.params.packageId);
+    if (!packageId) {
+      throw new AppError("packageId is required", HTTP_STATUS.BAD_REQUEST, "PACKAGE_ID_REQUIRED");
+    }
+    const pkg = await catalogRepository.updatePackage(req.tenantId, packageId, req.body);
+    res.status(HTTP_STATUS.OK).json({ package: pkg });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const deletePackage = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    if (!req.tenantId) {
+      throw new AppError("Tenant context missing", HTTP_STATUS.BAD_REQUEST, "TENANT_REQUIRED");
+    }
+    const packageId = routeParam(req.params.packageId);
+    if (!packageId) {
+      throw new AppError("packageId is required", HTTP_STATUS.BAD_REQUEST, "PACKAGE_ID_REQUIRED");
+    }
+    await catalogRepository.deletePackage(req.tenantId, packageId);
+    res.status(HTTP_STATUS.OK).json({ ok: true });
   } catch (err) {
     next(err);
   }

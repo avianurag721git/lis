@@ -1,6 +1,7 @@
 import { UserRole } from "../../modules/auth/auth.types";
 import type { Permission } from "../../modules/auth/permissions";
 import type { SaasRequestContext } from "../../modules/saas/saas.types";
+import type { KioskDevice } from "../../modules/kiosk/kiosk.device";
 
 declare global {
   namespace Express {
@@ -15,6 +16,13 @@ declare global {
       };
       tenantId?: string;
       saasContext?: SaasRequestContext;
+    }
+
+    interface Locals {
+      /** Set by `requireKioskDevice` on public kiosk routes. */
+      kioskDevice?: KioskDevice;
+      /** Set by the HL7/ASTM HTTP device auth middleware. */
+      analyzerTenantId?: string;
     }
   }
 }

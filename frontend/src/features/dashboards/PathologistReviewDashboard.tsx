@@ -50,12 +50,7 @@ export const PathologistReviewDashboard = (): JSX.Element => {
   const batchMutation = useMutation({
     mutationFn: async () => {
       const ids = selected.size ? [...selected] : filtered.map((f) => f.labResultId);
-      return pathologistApi.batchVerify({
-        labResultIds: ids,
-        digitalSignatureUrl: profile?.digitalSignatureUrl ?? null,
-        medicalLicenseNumber: profile?.medicalLicenseNumber ?? null,
-        pathologistName: profile?.fullName ?? null
-      });
+      return pathologistApi.batchVerify({ labResultIds: ids });
     },
     onSuccess: async (data) => {
       setMsg(`Verified ${data.verified.length} result(s) with digital signature.`);
@@ -70,7 +65,8 @@ export const PathologistReviewDashboard = (): JSX.Element => {
       <div className="page-head">
         <h1 className="page-title">Pathologist review</h1>
         <p className="page-subtitle">
-          Verification queue with delta alerts. Batch approve attaches your e-signature profile.
+          Verification queue with delta alerts. Batch approve signs with your saved pathologist profile
+          {profile ? ` (${profile.fullName}, ${profile.medicalLicenseNumber})` : ""}.
         </p>
       </div>
 

@@ -16,6 +16,8 @@ export type WhatsAppSession = {
 
 export type IncomingWhatsAppMessage = {
   from: string;
+  /** Business number (metadata.phone_number_id) that received the message; selects the tenant. */
+  phoneNumberId?: string;
   messageId: string;
   type: "text" | "interactive" | "button" | "unknown";
   text?: string;

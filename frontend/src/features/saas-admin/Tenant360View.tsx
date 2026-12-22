@@ -85,7 +85,7 @@ export const Tenant360View = ({ tenantId, onClose }: Props): JSX.Element => {
   const [showAddUserModal, setShowAddUserModal] = useState(false);
   const [newUserName, setNewUserName] = useState("");
   const [newUserEmail, setNewUserEmail] = useState("");
-  const [newUserPassword, setNewUserPassword] = useState("Password123!");
+  const [newUserPassword, setNewUserPassword] = useState("");
   const [newUserRole, setNewUserRole] = useState("LAB_MANAGER");
   const [showPassword, setShowPassword] = useState(false);
 
@@ -138,7 +138,7 @@ export const Tenant360View = ({ tenantId, onClose }: Props): JSX.Element => {
       setShowAddUserModal(false);
       setNewUserName("");
       setNewUserEmail("");
-      setNewUserPassword("Password123!");
+      setNewUserPassword("");
     },
     onError: () => setNotice({ kind: "error", text: "Failed to create user. Email may already exist." })
   });

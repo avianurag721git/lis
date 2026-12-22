@@ -3,9 +3,13 @@ import { Server } from "socket.io";
 import { logger } from "../common/logger/logger";
 import { env } from "../config/env";
 import { Sample } from "../modules/orders/orders.types";
+import { db } from "../database/postgres";
 import { registerPhlebotomistTracking } from "./phlebotomistTracking";
+import { getSocketUser, isStaffUser, resolveSocketTenant, socketAuthMiddleware } from "./socketAuth";
 
 let io: Server | null = null;
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const initRealtime = (httpServer: HttpServer): Server => {
   io = new Server(httpServer, {
@@ -15,16 +19,44 @@ export const initRealtime = (httpServer: HttpServer): Server => {
     }
   });
 
+  io.use(socketAuthMiddleware);
+
   io.on("connection", (socket) => {
-    socket.on("join-tenant", (tenantId: string) => {
-      if (typeof tenantId === "string" && tenantId.trim()) {
-        void socket.join(`tenant:${tenantId.trim()}`);
+    // Client-supplied tenant ids are ignored; the room tenant comes from the verified token.
+    socket.on("join-tenant", (requestedTenantId: unknown) => {
+      const user = getSocketUser(socket);
+      if (!user || !isStaffUser(user)) {
+        socket.emit("realtime:error", { code: "FORBIDDEN", event: "join-tenant" });
+        return;
+      }
+      const tenantId = resolveSocketTenant(user, requestedTenantId);
+      if (tenantId) {
+        void socket.join(`tenant:${tenantId}`);
       }
     });
-    socket.on("join-order", (orderId: string) => {
-      if (typeof orderId === "string" && orderId.trim()) {
-        void socket.join(`order:${orderId.trim()}`);
-      }
+    socket.on("join-order", (orderId: unknown) => {
+      void (async () => {
+        const user = getSocketUser(socket);
+        if (!user || !isStaffUser(user) || typeof orderId !== "string" || !UUID_RE.test(orderId.trim())) {
+          socket.emit("realtime:error", { code: "FORBIDDEN", event: "join-order" });
+          return;
+        }
+        const tenantId = resolveSocketTenant(user);
+        if (!tenantId || !env.databaseUrl) return;
+        try {
+          const owned = await db.query(`SELECT 1 FROM order_bookings WHERE tenant_id = $1 AND id = $2 LIMIT 1`, [
+            tenantId,
+            orderId.trim()
+          ]);
+          if (owned.rows[0]) {
+            void socket.join(`order:${orderId.trim()}`);
+          } else {
+            socket.emit("realtime:error", { code: "FORBIDDEN", event: "join-order" });
+          }
+        } catch (err) {
+          logger.warn({ err }, "join-order lookup failed");
+        }
+      })();
     });
   });
 

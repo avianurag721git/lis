@@ -4,7 +4,12 @@ import { env } from "../../config/env";
 import { AppError } from "../../common/errors/AppError";
 import { HTTP_STATUS } from "../../common/constants/httpStatus";
 import { coerceIsoDate } from "../../common/age/patientAge";
-import { aliasFromParameterName, evaluateFormula } from "./formula.engine";
+import {
+  FormulaContext,
+  aliasFromParameterName,
+  evaluateFormula,
+  topologicalSortParameters
+} from "./formula.engine";
 import {
   BatchVerifyInput,
   DeltaCheck,
@@ -22,24 +27,24 @@ const ensurePg = (): void => {
   }
 };
 
-const formatRange = (min: number | null, max: number | null): string => {
-  if (min == null && max == null) return "—";
+const formatRange = (min: number | null, max: number | null, hasUnknownAge = false): string => {
+  if (min == null && max == null) return hasUnknownAge ? "No reference range" : "—";
   if (min != null && max == null) return `>= ${min}`;
   if (min == null && max != null) return `<= ${max}`;
   return `${min} - ${max}`;
 };
 
-const ageMatches = (ageYears: number, ageMin: number | null, ageMax: number | null): boolean => {
-  if (ageMin != null && ageYears < ageMin) return false;
-  if (ageMax != null && ageYears > ageMax) return false;
+const ageMatchesDays = (ageDays: number, ageMinDays: number | null, ageMaxDays: number | null): boolean => {
+  if (ageMinDays != null && ageDays < ageMinDays) return false;
+  if (ageMaxDays != null && ageDays >= ageMaxDays) return false;
   return true;
 };
 
 type RangeRule = {
   parameterId: string;
   gender: string;
-  ageMin: number | null;
-  ageMax: number | null;
+  ageMinDays: number | null;
+  ageMaxDays: number | null;
   normalMin: number | null;
   normalMax: number | null;
 };
@@ -47,81 +52,28 @@ type RangeRule = {
 const chooseBestRule = (
   rules: RangeRule[],
   gender: string | null,
-  ageYears: number | null
+  ageDays: number | null
 ): RangeRule | null => {
-  const age = ageYears ?? 30;
+  // H8: Unknown age must not default to 30; return no reference range.
+  if (ageDays == null || !Number.isFinite(ageDays)) return null;
   const matching = rules.filter((r) => {
     const genderOk = r.gender === "ALL" || (gender != null && r.gender === gender);
     if (!genderOk) return false;
-    return ageMatches(age, r.ageMin, r.ageMax);
+    return ageMatchesDays(ageDays, r.ageMinDays, r.ageMaxDays);
   });
   if (matching.length === 0) return null;
-  return matching.sort((a, b) => {
-    const ga = a.gender === gender ? 0 : 1;
-    const gb = b.gender === gender ? 0 : 1;
-    const wa = a.ageMin != null && a.ageMax != null ? a.ageMax - a.ageMin : 999;
-    const wb = b.ageMin != null && b.ageMax != null ? b.ageMax - b.ageMin : 999;
-    return ga * 1_000_000 + wa - (gb * 1_000_000 + wb);
-  })[0] ?? null;
-};
-
-const seedFormulaAliases = async (tenantId: string): Promise<void> => {
-  // Best-effort: set aliases/formulas for common calculated params
-  await db.query(
-    `UPDATE parameters SET formula_alias = COALESCE(NULLIF(formula_alias, ''), $2)
-     WHERE tenant_id = $1 AND LOWER(name) = LOWER($3)`,
-    [tenantId, "Total_Bilirubin", "Bilirubin Total"]
-  );
-  await db.query(
-    `UPDATE parameters SET formula_alias = COALESCE(NULLIF(formula_alias, ''), $2)
-     WHERE tenant_id = $1 AND LOWER(name) LIKE '%direct%bilirubin%'`,
-    [tenantId, "Direct_Bilirubin"]
-  );
-  await db.query(
-    `UPDATE parameters SET formula_alias = COALESCE(NULLIF(formula_alias, ''), $2),
-       formula = COALESCE(formula, 'Total_Bilirubin - Direct_Bilirubin')
-     WHERE tenant_id = $1 AND LOWER(name) LIKE '%indirect%bilirubin%'`,
-    [tenantId, "Indirect_Bilirubin"]
-  );
-  await db.query(
-    `UPDATE parameters SET formula_alias = COALESCE(NULLIF(formula_alias, ''), $2)
-     WHERE tenant_id = $1 AND LOWER(name) = 'albumin'`,
-    [tenantId, "Albumin"]
-  );
-  await db.query(
-    `UPDATE parameters SET formula_alias = COALESCE(NULLIF(formula_alias, ''), $2)
-     WHERE tenant_id = $1 AND LOWER(name) LIKE '%total%protein%'`,
-    [tenantId, "Total_Protein"]
-  );
-  await db.query(
-    `UPDATE parameters SET formula_alias = COALESCE(NULLIF(formula_alias, ''), $2),
-       formula = COALESCE(formula, 'Total_Protein - Albumin')
-     WHERE tenant_id = $1 AND LOWER(name) = 'globulin'`,
-    [tenantId, "Globulin"]
-  );
-  await db.query(
-    `UPDATE parameters SET formula_alias = COALESCE(NULLIF(formula_alias, ''), $2)
-     WHERE tenant_id = $1 AND LOWER(name) LIKE '%total%cholesterol%'`,
-    [tenantId, "Total_Cholesterol"]
-  );
-  await db.query(
-    `UPDATE parameters SET formula_alias = COALESCE(NULLIF(formula_alias, ''), $2)
-     WHERE tenant_id = $1 AND LOWER(name) = 'hdl'`,
-    [tenantId, "HDL"]
-  );
-  await db.query(
-    `UPDATE parameters SET formula_alias = COALESCE(NULLIF(formula_alias, ''), $2)
-     WHERE tenant_id = $1 AND LOWER(name) LIKE 'triglyceride%'`,
-    [tenantId, "Triglycerides"]
-  );
-  await db.query(
-    `UPDATE parameters SET formula_alias = COALESCE(NULLIF(formula_alias, ''), $2),
-       formula = COALESCE(formula, 'Total_Cholesterol - HDL - (Triglycerides / 5)')
-     WHERE tenant_id = $1 AND LOWER(name) = 'ldl'`,
-    [tenantId, "LDL"]
+  return (
+    matching.sort((a, b) => {
+      const ga = gender != null && a.gender === gender ? 0 : 1;
+      const gb = gender != null && b.gender === gender ? 0 : 1;
+      const wa = a.ageMinDays != null && a.ageMaxDays != null ? a.ageMaxDays - a.ageMinDays : 999_999;
+      const wb = b.ageMinDays != null && b.ageMaxDays != null ? b.ageMaxDays - b.ageMinDays : 999_999;
+      return ga * 10_000_000 + wa - (gb * 10_000_000 + wb);
+    })[0] ?? null
   );
 };
 
+// C1 + H10: Expand both TEST and PACKAGE order items (deduped) and respect sample_tests tube linkage when present.
 const ensurePendingLabResults = async (tenantId: string, orderId?: string): Promise<void> => {
   const params: unknown[] = [tenantId];
   let orderFilter = "";
@@ -130,15 +82,55 @@ const ensurePendingLabResults = async (tenantId: string, orderId?: string): Prom
     orderFilter = " AND o.id = $2";
   }
   const rows = await db.query(
-    `SELECT DISTINCT o.id AS order_id, o.patient_id, oi.test_id, t.department_id
+    `WITH expanded_tests AS (
+       SELECT oi.order_id, oi.test_id
+       FROM order_items oi
+       WHERE oi.tenant_id = $1 AND oi.item_type = 'TEST' AND oi.test_id IS NOT NULL
+       UNION
+       SELECT oi.order_id, tpi.test_id
+       FROM order_items oi
+       JOIN test_package_items tpi
+         ON tpi.package_id = oi.package_id AND tpi.tenant_id = oi.tenant_id
+       WHERE oi.tenant_id = $1 AND oi.item_type = 'PACKAGE' AND oi.package_id IS NOT NULL
+     )
+     SELECT DISTINCT o.id AS order_id, o.patient_id, et.test_id, t.department_id
      FROM order_bookings o
-     JOIN order_items oi ON oi.order_id = o.id AND oi.item_type = 'TEST' AND oi.test_id IS NOT NULL
-     JOIN tests t ON t.id = oi.test_id
-     JOIN samples s ON s.order_id = o.id AND s.status IN ('COLLECTED', 'IN_TRANSIT', 'RECEIVED_IN_LAB')
+     JOIN expanded_tests et ON et.order_id = o.id
+     JOIN tests t ON t.id = et.test_id AND t.tenant_id = o.tenant_id
      WHERE o.tenant_id = $1${orderFilter}
+       AND (
+         (
+           EXISTS (
+             SELECT 1 FROM sample_tests st
+             JOIN samples s ON s.id = st.sample_id AND s.tenant_id = st.tenant_id
+             WHERE st.tenant_id = o.tenant_id AND s.order_id = o.id
+           )
+           AND EXISTS (
+             SELECT 1 FROM sample_tests st
+             JOIN samples s ON s.id = st.sample_id AND s.tenant_id = st.tenant_id
+             WHERE st.tenant_id = o.tenant_id
+               AND s.order_id = o.id
+               AND st.test_id = et.test_id
+               AND s.status IN ('COLLECTED', 'IN_TRANSIT', 'RECEIVED_IN_LAB')
+           )
+         )
+         OR (
+           NOT EXISTS (
+             SELECT 1 FROM sample_tests st
+             JOIN samples s ON s.id = st.sample_id AND s.tenant_id = st.tenant_id
+             WHERE st.tenant_id = o.tenant_id AND s.order_id = o.id
+           )
+           AND EXISTS (
+             SELECT 1 FROM samples s
+             WHERE s.tenant_id = o.tenant_id
+               AND s.order_id = o.id
+               AND s.status IN ('COLLECTED', 'IN_TRANSIT', 'RECEIVED_IN_LAB')
+           )
+         )
+       )
        AND NOT EXISTS (
          SELECT 1 FROM lab_results lr
-         WHERE lr.tenant_id = o.tenant_id AND lr.order_id = o.id AND lr.test_id = oi.test_id
+         WHERE lr.tenant_id = o.tenant_id AND lr.order_id = o.id AND lr.test_id = et.test_id
        )`,
     params
   );
@@ -196,72 +188,99 @@ const enrichAndPersistEntries = async (input: {
   patientId: string;
   patientGender: string | null;
   patientAgeYears: number | null;
+  patientAgeDays: number | null;
   entries: SaveDraftInput["entries"];
   status: LabResultStatus;
   technicianNote?: string | null;
 }): Promise<LabResultEntryDto[]> => {
-  const paramsResult = await db.query(
-    `SELECT p.id, p.name, p.unit, p.formula, p.formula_alias, p.critical_low, p.critical_high
-     FROM lab_result_entries e
-     RIGHT JOIN parameters p ON p.id = e.parameter_id
-     WHERE p.tenant_id = $1 AND (
-       e.lab_result_id = $2 OR p.id = ANY($3::uuid[])
-     )`,
-    [input.tenantId, input.labResultId, input.entries.map((e) => e.parameterId)]
-  );
-
-  // Load all parameters for this lab result's test
+  // Load all parameters for this lab result's test (H11: tenant-scoped join)
   const testParams = await db.query(
-    `SELECT p.id, p.name, p.unit, p.formula, COALESCE(NULLIF(p.formula_alias, ''), $3) AS formula_alias,
+    `SELECT p.id, p.name, p.unit, p.input_type, p.dropdown_options, p.methodology,
+            p.formula, COALESCE(NULLIF(p.formula_alias, ''), '') AS formula_alias,
             p.critical_low, p.critical_high
      FROM lab_results lr
      JOIN test_parameter_assignments a ON a.test_id = lr.test_id AND a.tenant_id = lr.tenant_id
-     JOIN parameters p ON p.id = a.parameter_id
+     JOIN parameters p ON p.id = a.parameter_id AND p.tenant_id = a.tenant_id
      WHERE lr.tenant_id = $1 AND lr.id = $2
      ORDER BY a.sort_index ASC, p.name ASC`,
-    [input.tenantId, input.labResultId, ""]
+    [input.tenantId, input.labResultId]
   );
 
   const parameterMeta = testParams.rows.map((r: any) => ({
     id: r.id as string,
     name: r.name as string,
-    unit: r.unit as string | null,
-    formula: r.formula as string | null,
+    unit: (r.unit as string | null) ?? null,
+    inputType: ((r.input_type as string) || "NUMERIC") as LabResultEntryDto["inputType"],
+    dropdownOptions: Array.isArray(r.dropdown_options) ? (r.dropdown_options as string[]) : [],
+    methodology: (r.methodology as string | null) ?? null,
+    formula: (r.formula as string | null) ?? null,
     formulaAlias: (r.formula_alias as string) || aliasFromParameterName(r.name as string),
     criticalLow: r.critical_low == null ? null : Number(r.critical_low),
     criticalHigh: r.critical_high == null ? null : Number(r.critical_high)
   }));
 
+  const metaById = new Map(parameterMeta.map((p) => [p.id, p]));
   const valueByParamId = new Map<string, number | null>();
   const textByParamId = new Map<string, string | null>();
   const ackByParamId = new Map<string, string | null>();
+
   for (const e of input.entries) {
-    valueByParamId.set(e.parameterId, e.value ?? null);
-    textByParamId.set(e.parameterId, e.valueText ?? null);
+    const meta = metaById.get(e.parameterId);
+    // H1: For formula parameters, always ignore client-sent values
+    if (meta?.formula) {
+      valueByParamId.set(e.parameterId, null);
+    } else {
+      valueByParamId.set(e.parameterId, e.value ?? null);
+    }
+    const textVal = e.valueText ?? null;
+    // H9: Validate dropdown values against configured options server-side
+    if (
+      meta?.inputType === "DROPDOWN" &&
+      textVal != null &&
+      textVal.trim() !== "" &&
+      meta.dropdownOptions.length > 0 &&
+      !meta.dropdownOptions.includes(textVal)
+    ) {
+      throw new AppError(
+        `Invalid option '${textVal}' for parameter '${meta.name}'. Allowed: ${meta.dropdownOptions.join(", ")}`,
+        HTTP_STATUS.BAD_REQUEST,
+        "INVALID_DROPDOWN_OPTION"
+      );
+    }
+    textByParamId.set(e.parameterId, textVal);
     ackByParamId.set(e.parameterId, e.criticalAckNote ?? null);
   }
 
-  // Alias map for formulas
-  const aliasValues: Record<string, number> = {};
+  // C2: Include patient AGE and SEX in formula context
+  const sexCode =
+    input.patientGender === "MALE" ? "M" : input.patientGender === "FEMALE" ? "F" : null;
+  const aliasValues: FormulaContext = {
+    AGE: input.patientAgeYears ?? null,
+    SEX: sexCode
+  };
   for (const p of parameterMeta) {
+    if (p.formula) continue;
     const v = valueByParamId.get(p.id);
     if (v != null && Number.isFinite(v)) {
       aliasValues[p.formulaAlias] = v;
     }
   }
 
-  // Apply formulas for calculated parameters
-  for (const p of parameterMeta) {
+  // H6: Evaluate formulas in topological dependency order; H1: always set computed or null
+  const { sorted: evalOrder } = topologicalSortParameters(parameterMeta);
+  for (const p of evalOrder) {
     if (!p.formula) continue;
     const calculated = evaluateFormula(p.formula, aliasValues);
-    if (calculated != null) {
-      valueByParamId.set(p.id, Math.round(calculated * 1000) / 1000);
-      aliasValues[p.formulaAlias] = valueByParamId.get(p.id)!;
-    }
+    const rounded = calculated != null ? Math.round(calculated * 1000) / 1000 : null;
+    valueByParamId.set(p.id, rounded);
+    aliasValues[p.formulaAlias] = rounded;
   }
 
   const rangesResult = await db.query(
-    `SELECT parameter_id, gender, age_min, age_max, normal_min, normal_max
+    `SELECT parameter_id, gender,
+            COALESCE(age_min_days, CASE WHEN age_min IS NOT NULL THEN ROUND(age_min * 365.25)::INT ELSE NULL END) AS age_min_days,
+            COALESCE(age_max_days, CASE WHEN age_max IS NOT NULL THEN ROUND(age_max * 365.25)::INT ELSE NULL END) AS age_max_days,
+            normal_min, normal_max
      FROM parameter_normal_ranges
      WHERE tenant_id = $1 AND parameter_id = ANY($2::uuid[])`,
     [input.tenantId, parameterMeta.map((p) => p.id)]
@@ -269,12 +288,13 @@ const enrichAndPersistEntries = async (input: {
   const allRules: RangeRule[] = rangesResult.rows.map((r: any) => ({
     parameterId: r.parameter_id,
     gender: r.gender,
-    ageMin: r.age_min,
-    ageMax: r.age_max,
+    ageMinDays: r.age_min_days == null ? null : Number(r.age_min_days),
+    ageMaxDays: r.age_max_days == null ? null : Number(r.age_max_days),
     normalMin: r.normal_min == null ? null : Number(r.normal_min),
     normalMax: r.normal_max == null ? null : Number(r.normal_max)
   }));
 
+  const hasUnknownAge = input.patientAgeDays == null;
   const out: LabResultEntryDto[] = [];
 
   for (const p of parameterMeta) {
@@ -282,10 +302,11 @@ const enrichAndPersistEntries = async (input: {
     const best = chooseBestRule(
       allRules.filter((r) => r.parameterId === p.id),
       input.patientGender,
-      input.patientAgeYears
+      input.patientAgeDays
     );
     const referenceMin = best?.normalMin ?? null;
     const referenceMax = best?.normalMax ?? null;
+    const referenceRange = formatRange(referenceMin, referenceMax, hasUnknownAge);
 
     let isAbnormal = false;
     let flag: "H" | "L" | "CRITICAL" | null = null;
@@ -300,56 +321,76 @@ const enrichAndPersistEntries = async (input: {
       }
     }
 
+    // C3 + L1 + M6: Critical flags ONLY from configured criticalLow/criticalHigh (inclusive <= / >=), preserving direction
     let isCritical = false;
+    let criticalDirection: "LOW" | "HIGH" | null = null;
     if (numeric != null) {
-      if (p.criticalLow != null && numeric < p.criticalLow) {
+      if (p.criticalLow != null && numeric <= p.criticalLow) {
         isCritical = true;
+        isAbnormal = true;
         flag = "CRITICAL";
+        criticalDirection = "LOW";
       }
-      if (p.criticalHigh != null && numeric > p.criticalHigh) {
+      if (p.criticalHigh != null && numeric >= p.criticalHigh) {
         isCritical = true;
+        isAbnormal = true;
         flag = "CRITICAL";
-      }
-    }
-
-    // Fallback critical: far outside normal (50% beyond band) if catalog criticals not set
-    if (numeric != null && !isCritical && referenceMin != null && referenceMax != null) {
-      const span = Math.abs(referenceMax - referenceMin) || Math.abs(referenceMax);
-      if (numeric < referenceMin - span * 0.5 || numeric > referenceMax + span * 0.5) {
-        isCritical = true;
-        flag = "CRITICAL";
+        criticalDirection = "HIGH";
       }
     }
 
-    const history = numeric != null ? await loadHistoricalValues(input.tenantId, input.patientId, p.id, input.labResultId) : [];
+    const history =
+      numeric != null ? await loadHistoricalValues(input.tenantId, input.patientId, p.id, input.labResultId) : [];
     const deltaCheck = numeric != null ? computeDelta(numeric, history) : null;
 
     const entryId = randomUUID();
     const existing = await db.query(
-      `SELECT id FROM lab_result_entries WHERE tenant_id = $1 AND lab_result_id = $2 AND parameter_id = $3 LIMIT 1`,
+      `SELECT id, value_numeric, is_critical, critical_ack_note
+       FROM lab_result_entries
+       WHERE tenant_id = $1 AND lab_result_id = $2 AND parameter_id = $3
+       LIMIT 1`,
       [input.tenantId, input.labResultId, p.id]
     );
-    const id = (existing.rows[0]?.id as string | undefined) ?? entryId;
+    const prevRow = existing.rows[0] as
+      | { id: string; value_numeric: string | number | null; is_critical: boolean; critical_ack_note: string | null }
+      | undefined;
+    const id = prevRow?.id ?? entryId;
+    const prevValue = prevRow?.value_numeric == null ? null : Number(prevRow.value_numeric);
+    const valueChanged = prevValue !== numeric;
+
+    // M5: Clear old critical_ack_note when value changes unless a new note is supplied
+    const submittedAck = ackByParamId.get(p.id) ?? null;
+    const effectiveAck = valueChanged ? submittedAck : (submittedAck ?? prevRow?.critical_ack_note ?? null);
 
     await db.query(
       `INSERT INTO lab_result_entries
        (id, tenant_id, lab_result_id, parameter_id, value_numeric, value_text, is_calculated,
-        is_abnormal, is_critical, flag, reference_min, reference_max,
-        delta_previous_value, delta_change_percentage, delta_flag, critical_ack_note)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+        is_abnormal, is_critical, critical_direction, flag, reference_min, reference_max,
+        delta_previous_value, delta_change_percentage, delta_flag, critical_ack_note,
+        snapshot_parameter_name, snapshot_unit, snapshot_methodology, snapshot_formula_alias,
+        snapshot_critical_low, snapshot_critical_high, snapshot_reference_range)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
        ON CONFLICT (tenant_id, lab_result_id, parameter_id) DO UPDATE SET
          value_numeric = EXCLUDED.value_numeric,
          value_text = EXCLUDED.value_text,
          is_calculated = EXCLUDED.is_calculated,
          is_abnormal = EXCLUDED.is_abnormal,
          is_critical = EXCLUDED.is_critical,
+         critical_direction = EXCLUDED.critical_direction,
          flag = EXCLUDED.flag,
          reference_min = EXCLUDED.reference_min,
          reference_max = EXCLUDED.reference_max,
          delta_previous_value = EXCLUDED.delta_previous_value,
          delta_change_percentage = EXCLUDED.delta_change_percentage,
          delta_flag = EXCLUDED.delta_flag,
-         critical_ack_note = COALESCE(EXCLUDED.critical_ack_note, lab_result_entries.critical_ack_note),
+         critical_ack_note = EXCLUDED.critical_ack_note,
+         snapshot_parameter_name = EXCLUDED.snapshot_parameter_name,
+         snapshot_unit = EXCLUDED.snapshot_unit,
+         snapshot_methodology = EXCLUDED.snapshot_methodology,
+         snapshot_formula_alias = EXCLUDED.snapshot_formula_alias,
+         snapshot_critical_low = EXCLUDED.snapshot_critical_low,
+         snapshot_critical_high = EXCLUDED.snapshot_critical_high,
+         snapshot_reference_range = EXCLUDED.snapshot_reference_range,
          updated_at = NOW()`,
       [
         id,
@@ -361,17 +402,26 @@ const enrichAndPersistEntries = async (input: {
         Boolean(p.formula),
         isAbnormal,
         isCritical,
+        criticalDirection,
         flag,
         referenceMin,
         referenceMax,
         deltaCheck?.previousValue ?? null,
         deltaCheck?.changePercentage ?? null,
         deltaCheck?.flag ?? null,
-        ackByParamId.get(p.id) ?? null
+        effectiveAck,
+        p.name,
+        p.unit,
+        p.methodology,
+        p.formulaAlias,
+        p.criticalLow,
+        p.criticalHigh,
+        referenceRange
       ]
     );
 
-    if (isCritical) {
+    // M5: Dedupe panic alerts — only insert when newly critical or critical value changed
+    if (isCritical && numeric != null && (!prevRow?.is_critical || valueChanged)) {
       await db.query(
         `INSERT INTO panic_alerts (id, tenant_id, lab_result_id, parameter_id, value_numeric, message, created_by_user_id)
          VALUES ($1,$2,$3,$4,$5,$6,$7)`,
@@ -381,7 +431,7 @@ const enrichAndPersistEntries = async (input: {
           input.labResultId,
           p.id,
           numeric,
-          `PANIC: ${p.name} = ${numeric} (critical)`,
+          `PANIC (${criticalDirection ?? "CRITICAL"}): ${p.name} = ${numeric}`,
           input.userId
         ]
       );
@@ -392,26 +442,27 @@ const enrichAndPersistEntries = async (input: {
       parameterId: p.id,
       parameterName: p.name,
       unit: p.unit,
+      inputType: p.inputType,
+      dropdownOptions: p.dropdownOptions,
       formulaAlias: p.formulaAlias,
       formula: p.formula,
-      methodology: null,
+      methodology: p.methodology,
       value: numeric,
       valueText: textByParamId.get(p.id) ?? null,
       isCalculated: Boolean(p.formula),
       isAbnormal,
       isCritical,
+      criticalDirection,
       flag,
       referenceMin,
       referenceMax,
-      referenceRange: formatRange(referenceMin, referenceMax),
+      referenceRange,
       criticalLow: p.criticalLow,
       criticalHigh: p.criticalHigh,
       deltaCheck,
-      criticalAckNote: ackByParamId.get(p.id) ?? null
+      criticalAckNote: effectiveAck
     });
   }
-
-  void paramsResult;
 
   await db.query(
     `UPDATE lab_results
@@ -424,12 +475,15 @@ const enrichAndPersistEntries = async (input: {
 };
 
 const mapPendingRow = async (tenantId: string, row: any): Promise<PendingLabResultRow> => {
+  const isVerified = row.status === "PATHOLOGIST_VERIFIED";
   const entriesResult = await db.query(
     `SELECT
        e.id AS entry_id,
        p.id AS parameter_id,
        p.name AS parameter_name,
        p.unit,
+       p.input_type,
+       p.dropdown_options,
        p.formula,
        COALESCE(NULLIF(p.formula_alias, ''), '') AS formula_alias,
        p.critical_low,
@@ -440,16 +494,24 @@ const mapPendingRow = async (tenantId: string, row: any): Promise<PendingLabResu
        e.is_calculated,
        e.is_abnormal,
        e.is_critical,
+       e.critical_direction,
        e.flag,
        e.reference_min,
        e.reference_max,
        e.delta_previous_value,
        e.delta_change_percentage,
        e.delta_flag,
-       e.critical_ack_note
+       e.critical_ack_note,
+       e.snapshot_parameter_name,
+       e.snapshot_unit,
+       e.snapshot_methodology,
+       e.snapshot_formula_alias,
+       e.snapshot_critical_low,
+       e.snapshot_critical_high,
+       e.snapshot_reference_range
      FROM lab_results lr
      JOIN test_parameter_assignments a ON a.test_id = lr.test_id AND a.tenant_id = lr.tenant_id
-     JOIN parameters p ON p.id = a.parameter_id
+     JOIN parameters p ON p.id = a.parameter_id AND p.tenant_id = a.tenant_id
      LEFT JOIN lab_result_entries e ON e.lab_result_id = lr.id AND e.parameter_id = p.id AND e.tenant_id = lr.tenant_id
      WHERE lr.tenant_id = $1 AND lr.id = $2
      ORDER BY a.sort_index ASC, p.name ASC`,
@@ -458,9 +520,12 @@ const mapPendingRow = async (tenantId: string, row: any): Promise<PendingLabResu
 
   const paramIds = entriesResult.rows.map((e: any) => e.parameter_id as string);
   const rangesResult =
-    paramIds.length > 0
+    !isVerified && paramIds.length > 0
       ? await db.query(
-          `SELECT parameter_id, gender, age_min, age_max, normal_min, normal_max
+          `SELECT parameter_id, gender,
+                  COALESCE(age_min_days, CASE WHEN age_min IS NOT NULL THEN ROUND(age_min * 365.25)::INT ELSE NULL END) AS age_min_days,
+                  COALESCE(age_max_days, CASE WHEN age_max IS NOT NULL THEN ROUND(age_max * 365.25)::INT ELSE NULL END) AS age_max_days,
+                  normal_min, normal_max
            FROM parameter_normal_ranges
            WHERE tenant_id = $1 AND parameter_id = ANY($2::uuid[])`,
           [tenantId, paramIds]
@@ -469,27 +534,54 @@ const mapPendingRow = async (tenantId: string, row: any): Promise<PendingLabResu
   const allRules: RangeRule[] = rangesResult.rows.map((r: any) => ({
     parameterId: r.parameter_id,
     gender: r.gender,
-    ageMin: r.age_min,
-    ageMax: r.age_max,
+    ageMinDays: r.age_min_days == null ? null : Number(r.age_min_days),
+    ageMaxDays: r.age_max_days == null ? null : Number(r.age_max_days),
     normalMin: r.normal_min == null ? null : Number(r.normal_min),
     normalMax: r.normal_max == null ? null : Number(r.normal_max)
   }));
   const patientGender = row.patient_gender as "MALE" | "FEMALE" | "OTHER" | null;
-  const patientAgeYears = row.patient_age_years != null ? Number(row.patient_age_years) : null;
+  const patientAgeDays = row.patient_age_days != null ? Number(row.patient_age_days) : null;
+  const hasUnknownAge = patientAgeDays == null;
 
   const entries: LabResultEntryDto[] = entriesResult.rows.map((e: any) => {
-    const alias = (e.formula_alias as string) || aliasFromParameterName(e.parameter_name as string);
+    // H5: Verified reports render strictly from snapshot columns (fallback to live only for pre-migration rows)
+    const paramName = isVerified
+      ? ((e.snapshot_parameter_name as string | null) ?? (e.parameter_name as string))
+      : (e.parameter_name as string);
+    const unit = isVerified
+      ? (e.snapshot_parameter_name != null ? (e.snapshot_unit as string | null) : (e.unit as string | null))
+      : (e.unit as string | null);
+    const methodology = isVerified
+      ? (e.snapshot_parameter_name != null
+          ? (e.snapshot_methodology as string | null)
+          : ((e.methodology as string | null) ?? null))
+      : ((e.methodology as string | null) ?? null);
+    const alias = isVerified
+      ? ((e.snapshot_formula_alias as string | null) ?? ((e.formula_alias as string) || aliasFromParameterName(paramName)))
+      : ((e.formula_alias as string) || aliasFromParameterName(paramName));
+    const criticalLow = isVerified && e.snapshot_parameter_name != null
+      ? (e.snapshot_critical_low == null ? null : Number(e.snapshot_critical_low))
+      : (e.critical_low == null ? null : Number(e.critical_low));
+    const criticalHigh = isVerified && e.snapshot_parameter_name != null
+      ? (e.snapshot_critical_high == null ? null : Number(e.snapshot_critical_high))
+      : (e.critical_high == null ? null : Number(e.critical_high));
+
     let referenceMin = e.reference_min == null ? null : Number(e.reference_min);
     let referenceMax = e.reference_max == null ? null : Number(e.reference_max);
-    if (referenceMin == null && referenceMax == null) {
+    if (!isVerified && referenceMin == null && referenceMax == null) {
       const best = chooseBestRule(
         allRules.filter((r) => r.parameterId === e.parameter_id),
         patientGender,
-        patientAgeYears
+        patientAgeDays
       );
       referenceMin = best?.normalMin ?? null;
       referenceMax = best?.normalMax ?? null;
     }
+    const referenceRange =
+      isVerified && e.snapshot_reference_range != null
+        ? (e.snapshot_reference_range as string)
+        : formatRange(referenceMin, referenceMax, hasUnknownAge);
+
     const deltaCheck: DeltaCheck | null =
       e.delta_flag === "HIGH_VARIANCE" && e.delta_previous_value != null
         ? {
@@ -501,22 +593,25 @@ const mapPendingRow = async (tenantId: string, row: any): Promise<PendingLabResu
     return {
       id: (e.entry_id as string | null) ?? `draft:${row.id}:${e.parameter_id}`,
       parameterId: e.parameter_id,
-      parameterName: e.parameter_name,
-      unit: e.unit,
+      parameterName: paramName,
+      unit,
+      inputType: ((e.input_type as string) || "NUMERIC") as LabResultEntryDto["inputType"],
+      dropdownOptions: Array.isArray(e.dropdown_options) ? (e.dropdown_options as string[]) : [],
       formulaAlias: alias,
       formula: e.formula,
-      methodology: e.methodology ?? "CLIA / Photometry",
+      methodology,
       value: e.value_numeric == null ? null : Number(e.value_numeric),
       valueText: e.value_text,
       isCalculated: Boolean(e.is_calculated ?? e.formula),
       isAbnormal: Boolean(e.is_abnormal),
       isCritical: Boolean(e.is_critical),
+      criticalDirection: (e.critical_direction as "LOW" | "HIGH" | null) ?? null,
       flag: (e.flag as "H" | "L" | "CRITICAL" | null) ?? null,
       referenceMin,
       referenceMax,
-      referenceRange: formatRange(referenceMin, referenceMax),
-      criticalLow: e.critical_low == null ? null : Number(e.critical_low),
-      criticalHigh: e.critical_high == null ? null : Number(e.critical_high),
+      referenceRange,
+      criticalLow,
+      criticalHigh,
       deltaCheck,
       criticalAckNote: e.critical_ack_note
     };
@@ -572,6 +667,12 @@ const pendingSelectSql = `SELECT lr.*, o.order_number,
                 WHEN p.age_days IS NOT NULL THEN p.age_days::numeric / 365.25
                 ELSE p.age_years::numeric
               END AS patient_age_years,
+              CASE
+                WHEN p.date_of_birth IS NOT NULL THEN (CURRENT_DATE - p.date_of_birth)::numeric
+                WHEN p.age_days IS NOT NULL THEN p.age_days::numeric
+                WHEN p.age_years IS NOT NULL THEN (p.age_years::numeric * 365.25)
+                ELSE NULL
+              END AS patient_age_days,
               t.name AS test_name, t.sample_type AS test_sample_type, d.name AS department_name,
               rd.name AS referral_doctor_name,
               (SELECT MIN(s.collected_at) FROM samples s WHERE s.order_id = o.id AND s.tenant_id = o.tenant_id) AS sample_collected_at,
@@ -593,7 +694,6 @@ export const labResultService = {
     filters: { department?: string; orderId?: string }
   ): Promise<PendingLabResultRow[]> {
     ensurePg();
-    await seedFormulaAliases(tenantId);
     await ensurePendingLabResults(tenantId);
 
     const params: unknown[] = [tenantId];
@@ -631,7 +731,13 @@ export const labResultService = {
                 WHEN p.date_of_birth IS NOT NULL THEN (CURRENT_DATE - p.date_of_birth)::numeric / 365.25
                 WHEN p.age_days IS NOT NULL THEN p.age_days::numeric / 365.25
                 ELSE p.age_years::numeric
-              END AS patient_age_years
+              END AS patient_age_years,
+              CASE
+                WHEN p.date_of_birth IS NOT NULL THEN (CURRENT_DATE - p.date_of_birth)::numeric
+                WHEN p.age_days IS NOT NULL THEN p.age_days::numeric
+                WHEN p.age_years IS NOT NULL THEN (p.age_years::numeric * 365.25)
+                ELSE NULL
+              END AS patient_age_days
        FROM lab_results lr
        JOIN patients p ON p.id = lr.patient_id
        WHERE lr.tenant_id = $1 AND lr.id = $2 LIMIT 1`,
@@ -663,6 +769,7 @@ export const labResultService = {
       patientId: row.patient_id,
       patientGender: row.patient_gender,
       patientAgeYears: row.patient_age_years != null ? Number(row.patient_age_years) : null,
+      patientAgeDays: row.patient_age_days != null ? Number(row.patient_age_days) : null,
       entries: input.entries,
       status: "DRAFT",
       technicianNote: input.technicianNote ?? null
@@ -827,15 +934,16 @@ export const labResultService = {
     const { qcService } = await import("../inventory/qc.service.js");
     await qcService.assertVerificationAllowed(tenantId, input.labResultIds);
 
+    // Signer details come only from the stored profile; request-supplied values are ignored.
     const profile = await this.getPathologistProfile(tenantId, userId);
-    const signatureUrl = input.digitalSignatureUrl ?? profile.digitalSignatureUrl;
-    const license = input.medicalLicenseNumber ?? profile.medicalLicenseNumber;
-    const name = input.pathologistName ?? profile.fullName;
+    const signatureUrl = profile.digitalSignatureUrl;
+    const license = profile.medicalLicenseNumber;
+    const name = profile.fullName;
 
     const verified: PendingLabResultRow[] = [];
     for (const id of input.labResultIds) {
       const existing = await db.query(
-        `SELECT status FROM lab_results WHERE tenant_id = $1 AND id = $2 LIMIT 1`,
+        `SELECT status, approved_by_user_id FROM lab_results WHERE tenant_id = $1 AND id = $2 LIMIT 1`,
         [tenantId, id]
       );
       if (!existing.rows[0]) {
@@ -843,6 +951,13 @@ export const labResultService = {
       }
       if (existing.rows[0].status !== "TECHNICIAN_APPROVED") {
         throw new AppError(`Result ${id} is not TECHNICIAN_APPROVED`, HTTP_STATUS.CONFLICT, "INVALID_STATUS");
+      }
+      if (existing.rows[0].approved_by_user_id === userId) {
+        throw new AppError(
+          "You cannot verify results you approved as technician (four-eyes rule)",
+          HTTP_STATUS.FORBIDDEN,
+          "SELF_VERIFICATION_FORBIDDEN"
+        );
       }
       await db.query(
         `UPDATE lab_results
@@ -864,7 +979,7 @@ export const labResultService = {
       );
       verified.push(await mapPendingRow(tenantId, refreshed.rows[0]));
     }
-    return { verified, profile: { ...profile, digitalSignatureUrl: signatureUrl, medicalLicenseNumber: license, fullName: name } };
+    return { verified, profile };
   },
 
   async requestRerun(tenantId: string, userId: string, input: RerunInput): Promise<PendingLabResultRow> {

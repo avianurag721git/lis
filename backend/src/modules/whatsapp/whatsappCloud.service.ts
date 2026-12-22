@@ -2,9 +2,9 @@ import { env } from "../../config/env";
 import { logger } from "../../common/logger/logger";
 import { OutboundWhatsAppMessage } from "./whatsapp.types";
 
-const graphBase = (): string => {
+const graphBase = (phoneNumberId?: string): string => {
   const version = env.whatsappApiVersion || "v21.0";
-  return `https://graph.facebook.com/${version}/${env.whatsappPhoneNumberId}`;
+  return `https://graph.facebook.com/${version}/${phoneNumberId || env.whatsappPhoneNumberId}`;
 };
 
 const normalizePhone = (phone: string): string => phone.replace(/\D/g, "");
@@ -14,13 +14,14 @@ export const whatsappCloudService = {
     return Boolean(env.whatsappCloudToken && env.whatsappPhoneNumberId);
   },
 
-  async send(to: string, message: OutboundWhatsAppMessage): Promise<void> {
+  /** `fromPhoneNumberId` replies from the business number that received the message (multi-lab). */
+  async send(to: string, message: OutboundWhatsAppMessage, fromPhoneNumberId?: string): Promise<void> {
     if (!this.isConfigured()) {
       logger.info({ to, message: message.kind }, "WhatsApp Cloud API not configured — message skipped");
       return;
     }
 
-    const url = `${graphBase()}/messages`;
+    const url = `${graphBase(fromPhoneNumberId)}/messages`;
     const recipient = normalizePhone(to);
 
     let payload: Record<string, unknown>;
@@ -49,7 +50,7 @@ export const whatsappCloudService = {
         }
       };
     } else {
-      const mediaId = await this.uploadDocument(message.pdfBuffer, message.filename);
+      const mediaId = await this.uploadDocument(message.pdfBuffer, message.filename, fromPhoneNumberId);
       payload = {
         messaging_product: "whatsapp",
         to: recipient,
@@ -77,7 +78,7 @@ export const whatsappCloudService = {
     }
   },
 
-  async uploadDocument(pdfBuffer: Buffer, filename: string): Promise<string> {
+  async uploadDocument(pdfBuffer: Buffer, filename: string, fromPhoneNumberId?: string): Promise<string> {
     const form = new FormData();
     form.append("messaging_product", "whatsapp");
     form.append(
@@ -87,7 +88,7 @@ export const whatsappCloudService = {
     );
     form.append("type", "application/pdf");
 
-    const res = await fetch(`${graphBase()}/media`, {
+    const res = await fetch(`${graphBase(fromPhoneNumberId)}/media`, {
       method: "POST",
       headers: { Authorization: `Bearer ${env.whatsappCloudToken}` },
       body: form

@@ -27,8 +27,8 @@ type DraftRule = Omit<RangeRule, "id">;
 
 const emptyRule = (): DraftRule => ({
   gender: "ALL",
-  ageMin: 18,
-  ageMax: 120,
+  ageMin: null,
+  ageMax: null,
   normalMin: null,
   normalMax: null,
 });

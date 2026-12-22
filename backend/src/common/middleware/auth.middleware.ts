@@ -2,10 +2,21 @@ import { NextFunction, Request, Response } from "express";
 import { HTTP_STATUS } from "../constants/httpStatus";
 import { AppError } from "../errors/AppError";
 import { assertJwtTenantMatchesHost } from "../../modules/saas/hostTenant.guard";
-import { assertAccessTokenNotRevoked, getUserById } from "../../modules/auth/auth.service";
-import { resolveEffectivePermissions } from "../../modules/auth/permissions";
+import { assertAccessTokenNotRevoked, resolveUserById } from "../../modules/auth/auth.service";
+import { resolveEffectivePermissions, normalizeRole } from "../../modules/auth/permissions";
 
-export const authenticate = (req: Request, res: Response, next: NextFunction): void => {
+export const PLATFORM_TENANT_ID = "platform";
+
+/**
+ * Verifies the Bearer access token, then loads the user from the authoritative store.
+ * Role and permissions come from the stored user, never from the token alone, and a
+ * token whose user no longer exists is rejected.
+ *
+ * Tenant: the verified token's tenant is authoritative. The only exception is a
+ * platform SUPER_ADMIN (token tenant = "platform") who may switch into a lab tenant with
+ * `x-tenant-id`. The header is ignored for every other user.
+ */
+export const authenticate = (req: Request, _res: Response, next: NextFunction): void => {
   void (async () => {
     const authHeader = req.headers.authorization;
     if (!authHeader?.startsWith("Bearer ")) {
@@ -17,25 +28,32 @@ export const authenticate = (req: Request, res: Response, next: NextFunction): v
 
     try {
       const decoded = await assertAccessTokenNotRevoked(token);
-      const stored = getUserById(decoded.sub);
-      const permissions = stored ? resolveEffectivePermissions(stored) : decoded.permissions ?? [];
+      const stored = await resolveUserById(decoded.sub);
+      if (!stored || stored.tenantId !== decoded.tenantId) {
+        throw new AppError("Invalid or expired token", HTTP_STATUS.UNAUTHORIZED, "INVALID_TOKEN");
+      }
+
+      const role = stored.role;
+      const permissions = resolveEffectivePermissions(stored);
 
       req.authUser = {
-        userId: decoded.sub,
-        email: decoded.email,
-        role: stored?.role ?? decoded.role,
+        userId: stored.id,
+        email: stored.email,
+        role,
         tenantId: decoded.tenantId,
         permissions,
-        ...(stored?.name ? { name: stored.name } : {})
+        ...(stored.name ? { name: stored.name } : {})
       };
-      const role = stored?.role ?? decoded.role;
+
+      const isPlatformSuperAdmin =
+        normalizeRole(role) === "SUPER_ADMIN" && decoded.tenantId === PLATFORM_TENANT_ID;
       const headerTenant = req.header("x-tenant-id")?.trim();
-      if (role === "SUPER_ADMIN" && headerTenant) {
-        // Platform super admins may operate inside any lab tenant they switch to.
+      if (isPlatformSuperAdmin && headerTenant) {
         req.tenantId = headerTenant;
         next();
         return;
       }
+
       req.tenantId = decoded.tenantId;
       await assertJwtTenantMatchesHost(req, decoded.tenantId);
       next();

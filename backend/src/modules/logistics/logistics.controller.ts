@@ -5,6 +5,7 @@ import { HTTP_STATUS } from "../../common/constants/httpStatus";
 import { validate } from "../../common/middleware/validate.middleware";
 import { logisticsService } from "./logistics.service";
 import { routeParam } from "../../common/http/routeParam";
+import { normalizeRole } from "../auth/permissions";
 
 export const startTripSchema = validate(
   z.object({
@@ -53,10 +54,12 @@ export const startTrip = async (req: Request, res: Response, next: NextFunction)
 
 export const completeTrip = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    if (!req.tenantId) {
-      throw new AppError("Tenant context missing", HTTP_STATUS.BAD_REQUEST, "TENANT_REQUIRED");
+    if (!req.tenantId || !req.authUser) {
+      throw new AppError("Auth/tenant context missing", HTTP_STATUS.BAD_REQUEST, "CONTEXT_REQUIRED");
     }
-    const trip = await logisticsService.completeTrip(req.tenantId, routeParam(req.params.tripId) as string);
+    const role = normalizeRole(req.authUser.role);
+    const ownerFilter = role === "LAB_MANAGER" || role === "SUPER_ADMIN" ? undefined : req.authUser.userId;
+    const trip = await logisticsService.completeTrip(req.tenantId, routeParam(req.params.tripId) as string, ownerFilter);
     res.status(HTTP_STATUS.OK).json({ success: true, data: { trip } });
   } catch (err) {
     next(err);

@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { io, Socket } from "socket.io-client";
 import { Clock, MapPin, Truck } from "lucide-react";
-import { env } from "../utils/env";
+import { connectPublicRealtime } from "../services/realtime";
 import { logisticsApi, PublicTrackPayload } from "../features/logistics/logistics.service";
 import { LiveTrackingMap, MapPoint } from "../features/logistics/LiveTrackingMap";
 
@@ -24,8 +23,7 @@ export const PatientTrackPhlebPage = (): JSX.Element => {
 
   useEffect(() => {
     if (!bookingId) return;
-    const socket: Socket = io(env.apiUrl, { transports: ["websocket", "polling"] });
-    socket.emit("join-trip", bookingId);
+    const socket = connectPublicRealtime((s) => s.emit("join-trip", bookingId));
 
     socket.on(
       "trip:location",

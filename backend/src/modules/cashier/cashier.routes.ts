@@ -32,7 +32,7 @@ const adjustSchema = z.object({
       .optional(),
     removeItemIds: z.array(z.string().uuid()).optional(),
     discountMinor: z.number().int().min(0).optional(),
-    taxRatePercent: z.number().min(0).max(40).optional(),
+    taxExempt: z.boolean().optional(),
     referredDoctor: z.string().max(120).optional().nullable(),
     referralDoctorId: z.string().uuid().optional().nullable()
   })

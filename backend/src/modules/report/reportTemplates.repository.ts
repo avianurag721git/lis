@@ -9,6 +9,7 @@ import {
 } from "./reportTemplates.types";
 import { AppError } from "../../common/errors/AppError";
 import { HTTP_STATUS } from "../../common/constants/httpStatus";
+import { applyDefaultMethodologies } from "../catalog/methodologyDefaults";
 
 type TemplateRow = {
   id: string;
@@ -67,6 +68,14 @@ export const reportTemplatesRepository = {
     const templateDetailed = randomUUID();
 
     await db.transaction(async (client) => {
+      // Concurrent first requests for a new lab must seed the starter catalogue only once.
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext('default_catalog:' || $1))`, [tenantId]);
+      const seeded = await client.query(
+        `SELECT 1 FROM report_templates WHERE tenant_id = $1 AND template_type = 'STANDARD' LIMIT 1`,
+        [tenantId]
+      );
+      if (seeded.rows.length > 0) return;
+
       const upsertDepartment = async (name: string): Promise<string> => {
         const id = randomUUID();
         await client.query(
@@ -90,35 +99,40 @@ export const reportTemplatesRepository = {
         const priceMinor = meta?.priceMinor ?? 50000;
         const sampleType = meta?.sampleType ?? "BLOOD";
         const tubeColor = meta?.tubeColor ?? "PURPLE";
+        // Create-only: an existing test keeps the lab's own price, sample type and tube.
         await client.query(
           `INSERT INTO tests (id, tenant_id, department_id, name, code, price_minor, sample_type, tube_color)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-           ON CONFLICT (tenant_id, department_id, name) DO UPDATE SET
-             price_minor = COALESCE(NULLIF(tests.price_minor, 0), EXCLUDED.price_minor),
-             sample_type = EXCLUDED.sample_type,
-             tube_color = EXCLUDED.tube_color,
-             updated_at = NOW()`,
+           ON CONFLICT DO NOTHING`,
           [id, tenantId, departmentId, name, code ?? null, priceMinor, sampleType, tubeColor]
         );
         const row = (
           await client.query(
-            `SELECT id FROM tests WHERE tenant_id = $1 AND department_id = $2 AND name = $3 LIMIT 1`,
-            [tenantId, departmentId, name]
+            `SELECT id FROM tests
+             WHERE tenant_id = $1 AND ((department_id = $2 AND name = $3) OR ($4::text IS NOT NULL AND code = $4))
+             ORDER BY (department_id = $2 AND name = $3) DESC
+             LIMIT 1`,
+            [tenantId, departmentId, name, code ?? null]
           )
         ).rows[0] as { id: string } | undefined;
-        return row?.id ?? id;
+        currentTestId = row?.id ?? id;
+        return currentTestId;
       };
 
+      // Parameters belong to the test created just before them; only that test's own parameter is reused.
+      let currentTestId = "";
       const createOrFindParameter = async (name: string, unit: string | null): Promise<string> => {
         const id = randomUUID();
         const cleanedName = name.trim();
         const cleanedUnit = unit?.trim() ? unit.trim() : null;
 
-        // No natural uniqueness enforced at DB level (labs can vary). We dedupe by (name, unit) for the default seed only.
         const existing = (
           await client.query(
-            `SELECT id FROM parameters WHERE tenant_id = $1 AND name = $2 AND unit IS NOT DISTINCT FROM $3 LIMIT 1`,
-            [tenantId, cleanedName, cleanedUnit]
+            `SELECT p.id FROM parameters p
+             JOIN test_parameter_assignments a ON a.parameter_id = p.id AND a.tenant_id = p.tenant_id
+             WHERE p.tenant_id = $1 AND a.test_id = $2 AND p.name = $3 AND p.unit IS NOT DISTINCT FROM $4
+             LIMIT 1`,
+            [tenantId, currentTestId, cleanedName, cleanedUnit]
           )
         ).rows[0] as { id: string } | undefined;
         if (existing?.id) return existing.id;
@@ -156,10 +170,7 @@ export const reportTemplatesRepository = {
           `INSERT INTO parameter_normal_ranges
            (id, tenant_id, parameter_id, gender, age_min, age_max, normal_min, normal_max)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-           ON CONFLICT (tenant_id, parameter_id, gender, age_min, age_max) DO UPDATE SET
-             normal_min = EXCLUDED.normal_min,
-             normal_max = EXCLUDED.normal_max,
-             updated_at = NOW()`,
+           ON CONFLICT DO NOTHING`,
           [ruleId, tenantId, input.parameterId, input.gender, input.ageMin, input.ageMax, input.normalMin, input.normalMax]
         );
       };
@@ -324,6 +335,8 @@ export const reportTemplatesRepository = {
            updated_at = NOW()`,
         [templateDetailed, tenantId, "Detailed Lab Report"]
       );
+
+      await applyDefaultMethodologies(client, tenantId);
     });
   },
 

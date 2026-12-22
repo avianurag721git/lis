@@ -2,8 +2,8 @@ import { NextFunction, Request, Response } from "express";
 import { AppError } from "../../common/errors/AppError";
 import { HTTP_STATUS } from "../../common/constants/httpStatus";
 import { labResultService } from "./labResult.service";
-import { emitLabResultApproved, emitLabResultPathologistVerified } from "../../realtime/sampleEvents";
-import { nablPdfEngine } from "../pdf-engine/nablPdf.engine";
+import { emitLabResultApproved } from "../../realtime/sampleEvents";
+import { pathologistService } from "../pathologist/pathologist.service";
 
 const ok = <T>(res: Response, data: T, status: number = HTTP_STATUS.OK): void => {
   res.status(status).json({ success: true, data });
@@ -90,20 +90,11 @@ export const batchVerifyLabResults = async (req: Request, res: Response, next: N
     if (!req.tenantId || !req.authUser?.userId) {
       throw new AppError("Auth/tenant context missing", HTTP_STATUS.BAD_REQUEST, "CONTEXT_REQUIRED");
     }
-    const { verified, profile } = await labResultService.batchVerify(req.tenantId, req.authUser.userId, req.body);
-    emitLabResultPathologistVerified(req.tenantId, verified);
-
-    const orderIds = [...new Set(verified.map((v) => v.orderId))];
-    const reports: Array<{ orderId: string; reportUrl: string; verifyUrl: string }> = [];
-    for (const orderId of orderIds) {
-      const report = await nablPdfEngine.generateForOrder({
-        tenantId: req.tenantId,
-        userId: req.authUser.userId,
-        orderId
-      });
-      reports.push({ orderId: report.orderId, reportUrl: report.reportUrl, verifyUrl: report.verifyUrl });
-    }
-
+    // Same path as the pathologist portal: stored signer profile, four-eyes check, audit, and
+    // final reports published only once the whole order is verified.
+    const { verified, profile, reports } = await pathologistService.verifyBatch(req.tenantId, req.authUser.userId, {
+      labResultIds: req.body.labResultIds
+    });
     ok(res, { verified, profile, reports });
   } catch (err) {
     next(err);

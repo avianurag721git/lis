@@ -26,9 +26,18 @@ export const errorHandler = (
     logger.warn({ err: { message: err.message, code }, statusCode }, "request error");
   }
 
+  // Never expose internals (SQL text, stack, library messages) for server errors in production.
+  const isServerError = statusCode >= HTTP_STATUS.INTERNAL_SERVER_ERROR;
+  const message =
+    isProd && isServerError
+      ? "Internal server error"
+      : err instanceof AppError
+        ? err.message
+        : err.message || "Internal server error";
+
   res.status(statusCode).json({
     success: false,
-    message: err.message || "Internal server error",
+    message,
     code,
     ...(isProd ? {} : { stack: err.stack })
   });

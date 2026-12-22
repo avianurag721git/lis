@@ -142,12 +142,20 @@ const validateProductionEnv = (): ValidationError[] => {
     });
   }
 
-  // Demo user should be disabled in production
+  // Demo accounts carry publicly known passwords: never allowed in production.
   if (env.authSeedDemoUser) {
     errors.push({
       field: "AUTH_SEED_DEMO_USER",
-      reason: "Demo user seeding is enabled in production. Set AUTH_SEED_DEMO_USER=false",
-      severity: "warning"
+      reason: "Demo account seeding is enabled in production. Remove AUTH_SEED_DEMO_USER.",
+      severity: "critical"
+    });
+  }
+
+  if (!env.jwtAccessSecret || !env.jwtRefreshSecret) {
+    errors.push({
+      field: "JWT_SECRET",
+      reason: "JWT access and refresh secrets are required",
+      severity: "critical"
     });
   }
 

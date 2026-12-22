@@ -2,12 +2,11 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ExternalLink } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { io, Socket } from "socket.io-client";
+import type { Socket } from "socket.io-client";
 import { CheckCheck, FileText, Filter, RotateCcw, TriangleAlert } from "lucide-react";
-import { env } from "../../utils/env";
 import { Modal } from "../../components/Modal";
 import { useTenant } from "../../modules/tenant/tenant.context";
-import { PathologistQueueItem, pathologistApi } from "./pathologist.service";
+import { connectRealtime, PathologistQueueItem, pathologistApi } from "./pathologist.service";
 import { AiCoPathologistWidget } from "./AiCoPathologistWidget";
 
 const formatValue = (e: PathologistQueueItem["entries"][number]): string => {
@@ -84,8 +83,7 @@ export const PathologistReviewQueue = (): JSX.Element => {
 
   useEffect(() => {
     if (!tenantId) return;
-    const socket: Socket = io(env.apiUrl, { transports: ["websocket", "polling"] });
-    socket.emit("join-tenant", tenantId);
+    const socket: Socket = connectRealtime();
     const refresh = () => void qc.invalidateQueries({ queryKey: ["pathologist-queue"] });
     socket.on("lab-result:technician-approved", refresh);
     socket.on("lab-result:pathologist-verified", refresh);
@@ -111,13 +109,14 @@ export const PathologistReviewQueue = (): JSX.Element => {
     mutationFn: async (labResultId: string) =>
       pathologistApi.verifySingle({
         labResultId,
-        digitalSignatureUrl: profileSig.trim() || null,
-        medicalLicenseNumber: profileLicense || null,
-        pathologistName: profileName || null,
         clinicalImpression: clinicalImpression.trim() || null
       }),
     onSuccess: async (data) => {
-      setMsg(`Verified ${data.verified.testName}. Report generated & patient notified.`);
+      setMsg(
+        data.report && data.report.preliminary === false
+          ? `Verified ${data.verified.testName}. All tests verified — final report sent to the patient.`
+          : `Verified ${data.verified.testName}. Other tests on this order are pending; preliminary report is staff-only.`
+      );
       if (selected?.orderId) {
         setLastVerifiedOrderId(selected.orderId);
       }
@@ -130,10 +129,7 @@ export const PathologistReviewQueue = (): JSX.Element => {
   const batchMutation = useMutation({
     mutationFn: async () =>
       pathologistApi.batchVerify({
-        labResultIds: filtered.map((f) => f.labResultId),
-        digitalSignatureUrl: profileSig.trim() || null,
-        medicalLicenseNumber: profileLicense || null,
-        pathologistName: profileName || null
+        labResultIds: filtered.map((f) => f.labResultId)
       }),
     onSuccess: async (data) => {
       setMsg(`Batch verified ${data.verified.length} result(s).`);
@@ -148,7 +144,7 @@ export const PathologistReviewQueue = (): JSX.Element => {
       return pathologistApi.rejectRerun({ labResultId: selected.labResultId, note: rerunNote });
     },
     onSuccess: async () => {
-      setMsg("Rejected for rerun — sent back to PROCESSING.");
+      setMsg("Rejected for rerun — returned to the technician (awaits a received sample if none is in lab).");
       setRerunNote("");
       setSelectedId("");
       await qc.invalidateQueries({ queryKey: ["pathologist-queue"] });

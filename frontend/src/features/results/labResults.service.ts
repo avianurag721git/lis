@@ -11,6 +11,8 @@ export type LabResultEntry = {
   parameterId: string;
   parameterName: string;
   unit: string | null;
+  inputType?: "NUMERIC" | "DROPDOWN" | "TEXT" | "FORMULA";
+  dropdownOptions?: string[];
   formulaAlias: string;
   formula: string | null;
   value: number | null;
@@ -18,6 +20,7 @@ export type LabResultEntry = {
   isCalculated: boolean;
   isAbnormal: boolean;
   isCritical: boolean;
+  criticalDirection?: "LOW" | "HIGH" | null;
   flag: "H" | "L" | "CRITICAL" | null;
   referenceMin: number | null;
   referenceMax: number | null;

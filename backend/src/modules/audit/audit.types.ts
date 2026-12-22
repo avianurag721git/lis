@@ -3,6 +3,7 @@ export const AUDIT_ACTIONS = [
   "UPDATE",
   "DELETE",
   "LOGIN",
+  "LOGIN_FAILED",
   "LOGOUT",
   "REPORT_GENERATED",
   "PAYMENT_ACTION",

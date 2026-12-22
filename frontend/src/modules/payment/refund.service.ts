@@ -1,9 +1,6 @@
 import { httpClient } from "../../services/http";
+import { withIdempotencyKey } from "./idempotency";
 import { InvoiceDto } from "./payment.service";
-
-const idempotencyHeader = (): { headers: { "Idempotency-Key": string } } => ({
-  headers: { "Idempotency-Key": crypto.randomUUID() }
-});
 
 export type RefundDto = {
   id: string;
@@ -16,12 +13,17 @@ export type RefundDto = {
 };
 
 export const refundApi = {
-  async createRefund(payload: { transactionId: string; amount: number; reason?: string }): Promise<{
+  async createRefund(
+    payload: { transactionId: string; amount: number; reason?: string },
+    idempotencyKey?: string
+  ): Promise<{
     refund: RefundDto;
     invoice: InvoiceDto;
   }> {
-    const { data } = await httpClient.post("/refunds", payload, idempotencyHeader());
-    return data;
+    return withIdempotencyKey("createRefund", payload, idempotencyKey, async (headers) => {
+      const { data } = await httpClient.post("/refunds", payload, { headers });
+      return data;
+    });
   },
 
   async listByInvoice(invoiceId: string): Promise<{ refunds: RefundDto[] }> {

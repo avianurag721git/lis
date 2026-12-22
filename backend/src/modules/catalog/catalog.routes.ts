@@ -6,20 +6,25 @@ import { validate } from "../../common/middleware/validate.middleware";
 import {
   assignParameterToTest,
   createDepartment,
+  createPackage,
   createParameter,
   createParameterForTest,
   createTest,
+  deletePackage,
   getParameterDetail,
   getTestStudio,
   listAllParameters,
   listDepartments,
+  listPackages,
   listParametersForTest,
   listRangesForParameter,
   listTestsForDepartment,
   previewFormula,
   replaceRangesForParameter,
   saveParameterStudio,
-  unassignParameterFromTest
+  unassignParameterFromTest,
+  updatePackage,
+  updateTest
 } from "./catalog.controller";
 import {
   assignParameterSchema,
@@ -28,18 +33,22 @@ import {
   createParameterSchema,
   createTestSchema,
   departmentIdParams,
+  packageIdParams,
   parameterIdParams,
   previewFormulaSchema,
   replaceRangesSchema,
   saveParameterStudioSchema,
-  testIdParams
+  testIdParams,
+  updateTestSchema,
+  upsertPackageSchema
 } from "./catalog.validation";
 
 const catalogRouter = Router();
 const authed = [authenticate, attachUserPermissions, requireTenant] as const;
 const settings = requirePermission("SETTINGS_MANAGE");
 
-catalogRouter.get("/departments", ...authed, settings, listDepartments);
+// M7: Allow authenticated tenant users to list departments (used by ResultEntryGrid filter)
+catalogRouter.get("/departments", ...authed, listDepartments);
 catalogRouter.post("/departments", ...authed, settings, validate(createDepartmentSchema), createDepartment);
 catalogRouter.get("/departments/:departmentId/tests", ...authed, settings, validate(departmentIdParams), listTestsForDepartment);
 catalogRouter.post(
@@ -50,6 +59,26 @@ catalogRouter.post(
   validate(createTestSchema),
   createTest
 );
+// H4: Update test pricing/sample metadata & manage test packages
+catalogRouter.patch(
+  "/tests/:testId",
+  ...authed,
+  settings,
+  validate(testIdParams),
+  validate(updateTestSchema),
+  updateTest
+);
+catalogRouter.get("/packages", ...authed, settings, listPackages);
+catalogRouter.post("/packages", ...authed, settings, validate(upsertPackageSchema), createPackage);
+catalogRouter.put(
+  "/packages/:packageId",
+  ...authed,
+  settings,
+  validate(packageIdParams),
+  validate(upsertPackageSchema),
+  updatePackage
+);
+catalogRouter.delete("/packages/:packageId", ...authed, settings, validate(packageIdParams), deletePackage);
 
 catalogRouter.get("/parameters", ...authed, settings, listAllParameters);
 catalogRouter.post("/parameters", ...authed, settings, validate(createParameterSchema), createParameter);

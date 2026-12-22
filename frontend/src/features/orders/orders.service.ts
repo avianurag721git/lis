@@ -105,7 +105,6 @@ export const ordersApi = {
     referredDoctor?: string | null;
     referralDoctorId?: string | null;
     discountMinor?: number;
-    taxRatePercent?: number;
     items: OrderItemInput[];
   }): Promise<{
     order: OrderBookingDto;

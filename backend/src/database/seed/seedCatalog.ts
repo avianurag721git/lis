@@ -1,8 +1,14 @@
 import { randomUUID } from "crypto";
 import { db } from "../postgres";
 import { PatientGender } from "../../modules/report/reportTemplates.types";
+import {
+  CKD_EPI_2021_EGFR_FORMULA,
+  FRIEDEWALD_LDL_FORMULA,
+  GLOBULIN_FORMULA
+} from "../../modules/lab-results/formula.engine";
 import { seedLog } from "./seedLogger";
 import { APOLLO_TENANT_ID, PKG001_ID, PKG002_ID } from "./productionSeed.constants";
+import { applyDefaultMethodologies } from "../../modules/catalog/methodologyDefaults";
 
 type ParamSpec = {
   name: string;
@@ -50,14 +56,40 @@ const PRODUCTION_TESTS: TestSpec[] = [
         name: "Hemoglobin",
         unit: "g/dL",
         sort: 10,
+        criticalLow: 7.0,
         ranges: [
+          { gender: "ALL", ageMin: 0, ageMax: 1, normalMin: 10.5, normalMax: 14.0 },
+          { gender: "ALL", ageMin: 1, ageMax: 12, normalMin: 11.5, normalMax: 15.5 },
+          { gender: "ALL", ageMin: 12, ageMax: 18, normalMin: 12.0, normalMax: 16.0 },
           { gender: "MALE", ageMin: 18, ageMax: 120, normalMin: 13.5, normalMax: 17.5 },
-          { gender: "FEMALE", ageMin: 18, ageMax: 120, normalMin: 12.0, normalMax: 15.5 }
+          { gender: "FEMALE", ageMin: 18, ageMax: 120, normalMin: 12.0, normalMax: 15.5 },
+          { gender: "ALL", ageMin: 18, ageMax: 120, normalMin: 12.0, normalMax: 17.5 }
         ]
       },
       { name: "RBC Count", unit: "million/cumm", sort: 20, ranges: adult(4.2, 5.4) },
-      { name: "WBC Total Count", unit: "/cumm", sort: 30, ranges: adult(4000, 11000) },
-      { name: "Platelet Count", unit: "lakhs/cumm", sort: 40, ranges: adult(1.5, 4.5) },
+      {
+        name: "WBC Total Count",
+        unit: "/cumm",
+        sort: 30,
+        criticalLow: 2000,
+        criticalHigh: 30000,
+        ranges: [
+          { gender: "ALL", ageMin: 0, ageMax: 1, normalMin: 6000, normalMax: 17500 },
+          { gender: "ALL", ageMin: 1, ageMax: 12, normalMin: 5000, normalMax: 14500 },
+          { gender: "ALL", ageMin: 12, ageMax: 18, normalMin: 4500, normalMax: 13000 },
+          { gender: "ALL", ageMin: 18, ageMax: 120, normalMin: 4000, normalMax: 11000 }
+        ]
+      },
+      {
+        name: "Platelet Count",
+        unit: "lakhs/cumm",
+        sort: 40,
+        criticalLow: 0.5,
+        ranges: [
+          { gender: "ALL", ageMin: 0, ageMax: 18, normalMin: 1.5, normalMax: 4.5 },
+          { gender: "ALL", ageMin: 18, ageMax: 120, normalMin: 1.5, normalMax: 4.5 }
+        ]
+      },
       { name: "Neutrophils %", unit: "%", sort: 50, ranges: adult(40, 70) },
       { name: "Lymphocytes %", unit: "%", sort: 60, ranges: adult(20, 40) },
       { name: "Eosinophils %", unit: "%", sort: 70, ranges: adult(1, 4) },
@@ -78,19 +110,46 @@ const PRODUCTION_TESTS: TestSpec[] = [
         unit: "mg/dL",
         sort: 10,
         formulaAlias: "Creatinine",
-        ranges: adult(0.7, 1.3)
+        ranges: [
+          { gender: "ALL", ageMin: 0, ageMax: 1, normalMin: 0.2, normalMax: 0.4 },
+          { gender: "ALL", ageMin: 1, ageMax: 12, normalMin: 0.3, normalMax: 0.7 },
+          { gender: "ALL", ageMin: 12, ageMax: 18, normalMin: 0.5, normalMax: 1.0 },
+          { gender: "ALL", ageMin: 18, ageMax: 120, normalMin: 0.7, normalMax: 1.3 }
+        ]
       },
       { name: "Blood Urea", unit: "mg/dL", sort: 20, formulaAlias: "Urea", ranges: adult(15, 40) },
       { name: "Uric Acid", unit: "mg/dL", sort: 30, ranges: adult(3.5, 7.2) },
-      { name: "Serum Sodium", unit: "mmol/L", sort: 40, formulaAlias: "Sodium", ranges: adult(135, 145) },
-      { name: "Serum Potassium", unit: "mmol/L", sort: 50, formulaAlias: "Potassium", ranges: adult(3.5, 5.1) },
+      {
+        name: "Serum Sodium",
+        unit: "mmol/L",
+        sort: 40,
+        formulaAlias: "Sodium",
+        criticalLow: 120,
+        criticalHigh: 160,
+        ranges: [
+          { gender: "ALL", ageMin: 0, ageMax: 18, normalMin: 135, normalMax: 145 },
+          { gender: "ALL", ageMin: 18, ageMax: 120, normalMin: 135, normalMax: 145 }
+        ]
+      },
+      {
+        name: "Serum Potassium",
+        unit: "mmol/L",
+        sort: 50,
+        formulaAlias: "Potassium",
+        criticalLow: 2.8,
+        criticalHigh: 6.2,
+        ranges: [
+          { gender: "ALL", ageMin: 0, ageMax: 18, normalMin: 3.5, normalMax: 5.5 },
+          { gender: "ALL", ageMin: 18, ageMax: 120, normalMin: 3.5, normalMax: 5.1 }
+        ]
+      },
       {
         name: "eGFR",
         unit: "mL/min/1.73m2",
         sort: 60,
         formulaAlias: "eGFR",
-        formula: "175 * pow(Creatinine, -1.154) * pow(45, -0.203)",
-        ranges: adult(60, 120)
+        formula: CKD_EPI_2021_EGFR_FORMULA,
+        ranges: adult(90, null)
       }
     ]
   },
@@ -106,7 +165,17 @@ const PRODUCTION_TESTS: TestSpec[] = [
       { name: "Bilirubin Total", unit: "mg/dL", sort: 10, formulaAlias: "Bilirubin_Total", ranges: adult(0.3, 1.2) },
       { name: "Bilirubin Direct", unit: "mg/dL", sort: 20, formulaAlias: "Bilirubin_Direct", ranges: adult(0, 0.3) },
       { name: "SGOT/AST", unit: "U/L", sort: 30, ranges: adult(0, 40) },
-      { name: "SGPT/ALT", unit: "U/L", sort: 40, ranges: adult(0, 55) },
+      {
+        name: "SGPT/ALT",
+        unit: "U/L",
+        sort: 40,
+        ranges: [
+          { gender: "ALL", ageMin: 0, ageMax: 1, normalMin: 10, normalMax: 45 },
+          { gender: "ALL", ageMin: 1, ageMax: 12, normalMin: 10, normalMax: 40 },
+          { gender: "ALL", ageMin: 12, ageMax: 18, normalMin: 10, normalMax: 45 },
+          { gender: "ALL", ageMin: 18, ageMax: 120, normalMin: 0, normalMax: 55 }
+        ]
+      },
       { name: "Alkaline Phosphatase", unit: "U/L", sort: 50, ranges: adult(44, 147) },
       { name: "Total Protein", unit: "g/dL", sort: 60, formulaAlias: "Total_Protein", ranges: adult(6, 8.3) },
       { name: "Albumin", unit: "g/dL", sort: 70, formulaAlias: "Albumin", ranges: adult(3.5, 5) },
@@ -115,7 +184,7 @@ const PRODUCTION_TESTS: TestSpec[] = [
         unit: "mg/dL",
         sort: 75,
         formulaAlias: "Bilirubin_Indirect",
-        formula: "Bilirubin_Total - Bilirubin_Direct",
+        formula: "if(Bilirubin_Total < Bilirubin_Direct, null, Bilirubin_Total - Bilirubin_Direct)",
         ranges: adult(0.2, 0.8)
       },
       {
@@ -123,7 +192,7 @@ const PRODUCTION_TESTS: TestSpec[] = [
         unit: "g/dL",
         sort: 80,
         formulaAlias: "Globulin",
-        formula: "Total_Protein - Albumin",
+        formula: GLOBULIN_FORMULA,
         ranges: adult(2, 3.5)
       },
       {
@@ -161,7 +230,7 @@ const PRODUCTION_TESTS: TestSpec[] = [
         unit: "mg/dL",
         sort: 50,
         formulaAlias: "LDL",
-        formula: "Total_Cholesterol - HDL - (Triglycerides / 5)",
+        formula: FRIEDEWALD_LDL_FORMULA,
         ranges: adult(0, 100)
       }
     ]
@@ -180,7 +249,7 @@ const PRODUCTION_TESTS: TestSpec[] = [
         unit: "%",
         sort: 10,
         formulaAlias: "HbA1c",
-        criticalHigh: 6.5,
+        // H7: >=6.5% is diagnostic threshold for diabetes, not a panic/critical value
         ranges: adult(4, 5.6)
       }
     ]
@@ -230,14 +299,28 @@ export const seedProductionCatalog = async (tenantId: string): Promise<CatalogSe
       return row.id;
     };
 
-    const upsertParameter = async (spec: ParamSpec): Promise<string> => {
+    // Parameters are owned by their test: the same name in two tests is two records, so a lab can
+    // configure each test independently.
+    const upsertParameter = async (spec: ParamSpec, testId: string): Promise<{ id: string; created: boolean }> => {
       const existing = (
-        await client.query(`SELECT id FROM parameters WHERE tenant_id = $1 AND name = $2 LIMIT 1`, [tenantId, spec.name])
+        await client.query(
+          `SELECT p.id FROM parameters p
+           JOIN test_parameter_assignments a ON a.parameter_id = p.id AND a.tenant_id = p.tenant_id
+           WHERE p.tenant_id = $1 AND a.test_id = $2 AND p.name = $3
+           LIMIT 1`,
+          [tenantId, testId, spec.name]
+        )
       ).rows[0] as { id: string } | undefined;
       if (existing?.id) {
+        // M4: Do not clear existing tenant formula or critical limits on re-run
         await client.query(
-          `UPDATE parameters SET unit = $3, formula_alias = $4, formula = $5,
-           critical_low = $6, critical_high = $7, updated_at = NOW()
+          `UPDATE parameters SET
+             unit = COALESCE(unit, $3),
+             formula_alias = COALESCE(NULLIF(formula_alias, ''), $4),
+             formula = COALESCE(NULLIF(formula, ''), $5),
+             critical_low = COALESCE(critical_low, $6),
+             critical_high = COALESCE(critical_high, $7),
+             updated_at = NOW()
            WHERE id = $1 AND tenant_id = $2`,
           [
             existing.id,
@@ -250,7 +333,7 @@ export const seedProductionCatalog = async (tenantId: string): Promise<CatalogSe
           ]
         );
         paramIds[spec.name] = existing.id;
-        return existing.id;
+        return { id: existing.id, created: false };
       }
       const id = randomUUID();
       await client.query(
@@ -268,21 +351,16 @@ export const seedProductionCatalog = async (tenantId: string): Promise<CatalogSe
         ]
       );
       paramIds[spec.name] = id;
-      return id;
+      return { id, created: true };
     };
 
     const upsertTest = async (departmentId: string, spec: TestSpec): Promise<string> => {
       const id = randomUUID();
       await client.query(
+        // Create-only: price, sample type and tube are lab settings and are never reset by a re-seed.
         `INSERT INTO tests (id, tenant_id, department_id, name, code, price_minor, b2b_price_minor, sample_type, tube_color)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-         ON CONFLICT (tenant_id, department_id, name) DO UPDATE SET
-           code = EXCLUDED.code,
-           price_minor = EXCLUDED.price_minor,
-           b2b_price_minor = EXCLUDED.b2b_price_minor,
-           sample_type = EXCLUDED.sample_type,
-           tube_color = EXCLUDED.tube_color,
-           updated_at = NOW()`,
+         ON CONFLICT DO NOTHING`,
         [
           id,
           tenantId,
@@ -296,7 +374,13 @@ export const seedProductionCatalog = async (tenantId: string): Promise<CatalogSe
         ]
       );
       const row = (
-        await client.query(`SELECT id FROM tests WHERE tenant_id = $1 AND code = $2 LIMIT 1`, [tenantId, spec.code])
+        await client.query(
+          `SELECT id FROM tests
+           WHERE tenant_id = $1 AND (code = $2 OR (department_id = $3 AND name = $4))
+           ORDER BY (code = $2) DESC NULLS LAST
+           LIMIT 1`,
+          [tenantId, spec.code, departmentId, spec.name]
+        )
       ).rows[0] as { id: string };
       testIds[spec.code] = row.id;
       return row.id;
@@ -307,21 +391,23 @@ export const seedProductionCatalog = async (tenantId: string): Promise<CatalogSe
       const testId = await upsertTest(depId, testSpec);
       testIds[testSpec.code] = testId;
       for (const param of testSpec.parameters) {
-        const paramId = await upsertParameter(param);
+        const { id: paramId, created } = await upsertParameter(param, testId);
         await client.query(
           `INSERT INTO test_parameter_assignments (id, tenant_id, test_id, parameter_id, sort_index)
            VALUES ($1,$2,$3,$4,$5)
            ON CONFLICT (tenant_id, test_id, parameter_id) DO UPDATE SET sort_index = EXCLUDED.sort_index`,
           [randomUUID(), tenantId, testId, paramId, param.sort]
         );
-        for (const range of param.ranges ?? []) {
-          await client.query(
-            `INSERT INTO parameter_normal_ranges (id, tenant_id, parameter_id, gender, age_min, age_max, normal_min, normal_max)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-             ON CONFLICT (tenant_id, parameter_id, gender, age_min, age_max) DO UPDATE SET
-               normal_min = EXCLUDED.normal_min, normal_max = EXCLUDED.normal_max`,
-            [randomUUID(), tenantId, paramId, range.gender, range.ageMin, range.ageMax, range.normalMin, range.normalMax]
-          );
+        // Reference ranges are lab-owned once created; re-running the seed never overwrites them.
+        if (created) {
+          for (const range of param.ranges ?? []) {
+            await client.query(
+              `INSERT INTO parameter_normal_ranges (id, tenant_id, parameter_id, gender, age_min, age_max, normal_min, normal_max)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+               ON CONFLICT DO NOTHING`,
+              [randomUUID(), tenantId, paramId, range.gender, range.ageMin, range.ageMax, range.normalMin, range.normalMax]
+            );
+          }
         }
       }
       seedLog.step(testSpec.name, `${testSpec.code} · ₹${testSpec.priceMinor / 100}`);
@@ -330,13 +416,13 @@ export const seedProductionCatalog = async (tenantId: string): Promise<CatalogSe
     await client.query(
       `INSERT INTO test_packages (id, tenant_id, name, code, price_minor)
        VALUES ($1,$2,$3,$4,$5)
-       ON CONFLICT (tenant_id, name) DO UPDATE SET code = EXCLUDED.code, price_minor = EXCLUDED.price_minor`,
+       ON CONFLICT DO NOTHING`,
       [pkg001Id, tenantId, "Master Health Checkup Package", "PKG001", 250000]
     );
     await client.query(
       `INSERT INTO test_packages (id, tenant_id, name, code, price_minor)
        VALUES ($1,$2,$3,$4,$5)
-       ON CONFLICT (tenant_id, name) DO UPDATE SET code = EXCLUDED.code, price_minor = EXCLUDED.price_minor`,
+       ON CONFLICT DO NOTHING`,
       [pkg002Id, tenantId, "Executive Cardiac & Diabetes Panel", "PKG002", 160000]
     );
 
@@ -369,6 +455,8 @@ export const seedProductionCatalog = async (tenantId: string): Promise<CatalogSe
        ON CONFLICT (tenant_id, template_type) DO UPDATE SET name = EXCLUDED.name`,
       [randomUUID(), tenantId, `${tenantId === APOLLO_TENANT_ID ? "Apollo" : "Lab"} Standard Report`]
     );
+
+    await applyDefaultMethodologies(client, tenantId);
   });
 
   seedLog.count("Test", PRODUCTION_TESTS.length);

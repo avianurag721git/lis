@@ -13,7 +13,7 @@ export const listTenantUsersHandler = async (req: Request, res: Response, next: 
       res.status(HTTP_STATUS.BAD_REQUEST).json({ success: false, message: "Tenant required" });
       return;
     }
-    ok(res, { users: usersService.listTenantStaff(req.tenantId) });
+    ok(res, { users: await usersService.listTenantStaff(req.tenantId) });
   } catch (err) {
     next(err);
   }

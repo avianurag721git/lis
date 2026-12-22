@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 import { getUserProfile, UserProfile } from "../services/user.service";
 import { formatRoleLabel } from "../utils/roleLabels";
 import { normalizeRole } from "../modules/auth/permissions";
@@ -25,6 +24,11 @@ export const AccountPage = (): JSX.Element => {
   const [reports, setReports] = useState<MyReport[]>([]);
   const [reportsError, setReportsError] = useState("");
   const [reportsLoading, setReportsLoading] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [claimPasscode, setClaimPasscode] = useState("");
+  const [claimFactor, setClaimFactor] = useState("");
+  const [claimMessage, setClaimMessage] = useState("");
+  const [claiming, setClaiming] = useState(false);
 
   const effectiveRole = profile?.role ?? user?.role ?? "PATIENT";
   const isPatient = normalizeRole(effectiveRole) === "PATIENT";
@@ -69,7 +73,7 @@ export const AccountPage = (): JSX.Element => {
         setReports([]);
         setReportsError(
           isPatient
-            ? "No linked reports yet. Ask the lab if your UHID matches your login email local-part, or use a passcode link from WhatsApp/SMS."
+            ? "Could not load your reports. Please try again."
             : "Could not load patient-portal report list."
         );
       } finally {
@@ -77,7 +81,32 @@ export const AccountPage = (): JSX.Element => {
       }
     };
     void loadReports();
-  }, [canSeePortal, isPatient]);
+  }, [canSeePortal, isPatient, reloadKey]);
+
+  const claimRecord = async (): Promise<void> => {
+    const raw = claimPasscode.trim();
+    const passcode = raw.includes("/") ? (raw.split("?")[0]?.split("/").pop() ?? "") : raw;
+    const factor = claimFactor.trim();
+    if (!passcode || !factor) {
+      setClaimMessage("Enter the report code (or link) and your mobile last 4 digits or date of birth.");
+      return;
+    }
+    setClaiming(true);
+    setClaimMessage("");
+    try {
+      const body = /^\d{4}$/.test(factor) ? { mobileLast4: factor } : { dob: factor };
+      await httpClient.post(`/api/reports/my/claim/${encodeURIComponent(passcode)}`, body);
+      setClaimPasscode("");
+      setClaimFactor("");
+      setClaimMessage("Your patient record is now linked to this account.");
+      setReloadKey((k) => k + 1);
+    } catch (err) {
+      const message = (err as { response?: { data?: { message?: string } } }).response?.data?.message;
+      setClaimMessage(message ?? "Could not link this report. Check the code and details.");
+    } finally {
+      setClaiming(false);
+    }
+  };
 
   return (
     <section className="page-shell">
@@ -115,11 +144,38 @@ export const AccountPage = (): JSX.Element => {
         <div className="card" style={{ marginTop: 16 }}>
           <h2 className="card-title">Reports</h2>
           <p className="text-muted" style={{ fontSize: 13 }}>
-            Matched by patient UHID/code = your email (or email local-part), phone, or exact name. Public passcode links
-            also work without login via <code>/report-view/:passcode</code>.
+            Only patient records linked to this account are shown. The lab can link your record, or you can link it
+            yourself with the report code from your WhatsApp/SMS link.
           </p>
           {reportsLoading ? <p className="text-muted">Loading reports…</p> : null}
           {reportsError && reports.length === 0 ? <p className="text-muted">{reportsError}</p> : null}
+          {!reportsLoading && !reportsError && reports.length === 0 ? (
+            <p className="text-muted">No reports are linked to your account yet.</p>
+          ) : null}
+          {isPatient ? (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", margin: "12px 0" }}>
+              <input
+                className="input"
+                placeholder="Report code or link"
+                value={claimPasscode}
+                onChange={(e) => setClaimPasscode(e.target.value)}
+                style={{ minWidth: 260 }}
+                aria-label="Report code or link"
+              />
+              <input
+                className="input"
+                placeholder="Mobile last 4 digits or DOB (YYYY-MM-DD)"
+                value={claimFactor}
+                onChange={(e) => setClaimFactor(e.target.value)}
+                style={{ minWidth: 260 }}
+                aria-label="Mobile last 4 digits or date of birth"
+              />
+              <button type="button" className="btn btn-primary" disabled={claiming} onClick={() => void claimRecord()}>
+                {claiming ? "Linking…" : "Link my record"}
+              </button>
+              {claimMessage ? <span className="text-muted">{claimMessage}</span> : null}
+            </div>
+          ) : null}
           {reports.length > 0 ? (
             <div className="table-scroll">
               <table className="data-table">
@@ -143,8 +199,8 @@ export const AccountPage = (): JSX.Element => {
                       </td>
                       <td>{r.orderedAt ? new Date(r.orderedAt).toLocaleString() : "—"}</td>
                       <td>
-                        {r.passcode ? (
-                          <Link to={`/report-view/${r.passcode}`}>Open report</Link>
+                        {r.viewUrl ? (
+                          <a href={r.viewUrl}>Open report</a>
                         ) : r.hasPdf ? (
                           "PDF on file"
                         ) : (

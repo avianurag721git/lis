@@ -198,8 +198,7 @@ export const saasAdminApi = {
     const { data } = await httpClient.post("/saas-admin/onboard", payload);
     return data as {
       tenant: { id: string; name: string; subdomain: string; loginUrl: string };
-      accessToken: string;
-      refreshToken: string;
+      user?: { id: string; email: string; name: string; role: string };
     };
   }
 };

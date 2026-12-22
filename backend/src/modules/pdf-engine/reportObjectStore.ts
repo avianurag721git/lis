@@ -138,6 +138,7 @@ export const reportObjectStore = {
           await redis.set(`report:sign:${token}`, payload, "EX", expiresIn);
         } catch (err) {
           logger.warn({ err }, "Redis presign store failed");
+          throw new AppError("Unable to issue download link", 503, "PRESIGN_UNAVAILABLE");
         }
       }
     } else {
@@ -184,8 +185,11 @@ export const reportObjectStore = {
         payload: string;
         sig: string;
       };
-      const expect = crypto.createHmac("sha256", env.reportEncryptionKey).update(decoded.payload).digest("hex");
-      if (expect !== decoded.sig) {
+      const expect = Buffer.from(
+        crypto.createHmac("sha256", env.reportEncryptionKey).update(String(decoded.payload)).digest("hex")
+      );
+      const given = Buffer.from(String(decoded.sig ?? ""));
+      if (expect.length !== given.length || !crypto.timingSafeEqual(expect, given)) {
         throw new AppError("Invalid presigned URL", HTTP_STATUS.UNAUTHORIZED, "PRESIGN_INVALID");
       }
       const parsed = JSON.parse(decoded.payload) as {

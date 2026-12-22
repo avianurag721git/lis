@@ -267,6 +267,13 @@ export const paymentService = {
       throw new AppError("Tenant or invoice mismatch", HTTP_STATUS.FORBIDDEN, "PAYMENT_SCOPE_VIOLATION");
     }
 
+    // processing / requires_action / requires_confirmation etc. are not final: leave the transaction PENDING
+    // and do not cache the response, so a later verify (or the webhook/reconciler) can still settle it.
+    if (intent.status !== "succeeded" && intent.status !== "canceled") {
+      const invoice = await invoiceRepository.findById(input.tenantId, intent.metadata.invoiceId);
+      return { status: "PENDING", invoice: toInvoiceDto(invoice) };
+    }
+
     return db.transaction(async (client) => {
       const idempotencyCompositeKey = `${input.tenantId}:${IDEMPOTENCY_OPS.VERIFY_PAYMENT}:${intent.metadata.invoiceId}:${input.idempotencyKey}`;
 
@@ -451,6 +458,8 @@ export const paymentService = {
         });
         if (result.status === "SUCCESS") {
           succeeded += 1;
+        } else if (result.status === "PENDING") {
+          skipped += 1;
         } else {
           failed += 1;
         }

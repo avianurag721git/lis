@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { io, Socket } from "socket.io-client";
+import type { Socket } from "socket.io-client";
 import { MapPin, Navigation, Play, Square, Ticket } from "lucide-react";
 import { labAudio } from "../../lib/audio";
-import { env } from "../../utils/env";
+import { connectRealtime, requestedRealtimeTenant } from "../../services/realtime";
 import { useTenant } from "../../modules/tenant/tenant.context";
 import { ordersApi } from "../orders/orders.service";
 import { samplesApi } from "./samples.service";
@@ -46,8 +46,7 @@ export const PhlebotomistMobileView = (): JSX.Element => {
 
   useEffect(() => {
     if (!tenantId) return;
-    const socket = io(env.apiUrl, { transports: ["websocket", "polling"] });
-    socket.emit("join-tenant", tenantId);
+    const socket = connectRealtime((s) => s.emit("join-tenant", requestedRealtimeTenant()));
     socket.on("kiosk:token-created", (payload: { data?: { tokenLabel?: string; patientName?: string } }) => {
       if (payload.data?.tokenLabel) {
         setKioskAlert(`${payload.data.tokenLabel} — ${payload.data.patientName ?? "Walk-in"}`);
@@ -61,18 +60,16 @@ export const PhlebotomistMobileView = (): JSX.Element => {
 
   const emitLocation = useCallback(
     (coords: { latitude: number; longitude: number }) => {
-      if (!trackingOrderId || !tenantId || !socketRef) return;
+      if (!trackingOrderId || !socketRef) return;
       const trip = activeTrips[trackingOrderId];
       if (!trip) return;
       socketRef.emit("phleb:location-update", {
-        tenantId,
         tripId: trip.id,
-        orderId: trackingOrderId,
         latitude: coords.latitude,
         longitude: coords.longitude
       });
     },
-    [activeTrips, socketRef, tenantId, trackingOrderId]
+    [activeTrips, socketRef, trackingOrderId]
   );
 
   useGeolocationWatch(Boolean(trackingOrderId), emitLocation);
@@ -97,11 +94,7 @@ export const PhlebotomistMobileView = (): JSX.Element => {
     onSuccess: (trip, vars) => {
       setActiveTrips((prev) => ({ ...prev, [vars.orderId]: trip }));
       setTrackingOrderId(vars.orderId);
-      socketRef?.emit("phleb:trip-started", {
-        tenantId,
-        orderId: vars.orderId,
-        tripId: trip.id
-      });
+      socketRef?.emit("phleb:trip-started", { tripId: trip.id });
       setMsg("GPS tracking started — patient can follow live map.");
     },
     onError: () => setMsg("Could not start trip tracking")
@@ -110,11 +103,7 @@ export const PhlebotomistMobileView = (): JSX.Element => {
   const completeTripMutation = useMutation({
     mutationFn: (input: { orderId: string; tripId: string }) => logisticsApi.completeTrip(input.tripId),
     onSuccess: (trip, vars) => {
-      socketRef?.emit("phleb:trip-completed", {
-        tenantId,
-        tripId: trip.id,
-        orderId: vars.orderId
-      });
+      socketRef?.emit("phleb:trip-completed", { tripId: trip.id });
       setActiveTrips((prev) => {
         const next = { ...prev };
         delete next[vars.orderId];

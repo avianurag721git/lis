@@ -3,7 +3,7 @@
  * Replaces the lab MainLayout (no lab sidebar, no lab header).
  * Provides its own top navigation bar focused on platform-level actions.
  */
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
   Activity,
@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { AnimatePresence } from "framer-motion";
 import { useAuth } from "../modules/auth/auth.context";
+import { SESSION_EXPIRED_PLATFORM_EVENT } from "../modules/platform-auth/platformAuth.service";
 import { PageTransition } from "../components/PageTransition";
 import { ThemeToggle } from "../components/ThemeToggle";
 import { ButtonSpinner } from "../components/ButtonSpinner";
@@ -45,6 +46,14 @@ export const SuperAdminLayout = (): JSX.Element => {
   const { user, logout, isLoggingOut } = useAuth();
   const navigate = useNavigate();
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+
+  useEffect(() => {
+    const onExpired = (): void => {
+      void navigate("/superadmin/login", { replace: true });
+    };
+    window.addEventListener(SESSION_EXPIRED_PLATFORM_EVENT, onExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_PLATFORM_EVENT, onExpired);
+  }, [navigate]);
 
   const handleLogout = useCallback(async () => {
     setUserMenuOpen(false);

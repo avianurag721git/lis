@@ -134,6 +134,7 @@ const mapRow = (row: {
   custom_domain?: string | null;
   branding?: unknown;
   settings?: unknown;
+  created_at?: Date | string | null;
 }): SaasTenantRow => {
   const plan = normalizePlan(row.plan);
   const c = row.configuration && typeof row.configuration === "object" ? (row.configuration as Record<string, unknown>) : {};
@@ -150,12 +151,13 @@ const mapRow = (row: {
     featureFlags: normalizeFlags(row.feature_flags),
     configuration: normalizeConfiguration(row.configuration, branding, settings, finance),
     branding,
-    settings
+    settings,
+    createdAt: row.created_at ? new Date(row.created_at).toISOString() : null
   };
 };
 
 const selectCols = `id, subdomain, name, plan, subscription_status, feature_flags, configuration,
-  custom_domain, branding, settings`;
+  custom_domain, branding, settings, created_at`;
 
 export const saasTenantRepository = {
   async listAll(): Promise<SaasTenantRow[]> {
@@ -184,8 +186,9 @@ export const saasTenantRepository = {
       );
       return result.rows[0] ? mapRow(result.rows[0]) : null;
     } catch (err) {
-      logger.warn({ err, subdomain }, "saas_tenants lookup failed");
-      return null;
+      // Fail closed: a DB error must not be read as "no such tenant" (which would skip suspension checks).
+      logger.error({ err, subdomain }, "saas_tenants lookup failed");
+      throw err;
     }
   },
 
@@ -216,8 +219,9 @@ export const saasTenantRepository = {
       );
       return result.rows[0] ? mapRow(result.rows[0]) : null;
     } catch (err) {
-      logger.warn({ err, tenantId }, "saas_tenants lookup failed");
-      return null;
+      // Fail closed: a DB error must not be read as "no such tenant" (which would skip suspension checks).
+      logger.error({ err, tenantId }, "saas_tenants lookup failed");
+      throw err;
     }
   },
 

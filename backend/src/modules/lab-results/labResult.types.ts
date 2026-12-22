@@ -19,6 +19,8 @@ export type LabResultEntryDto = {
   parameterId: string;
   parameterName: string;
   unit: string | null;
+  inputType: "NUMERIC" | "DROPDOWN" | "TEXT" | "FORMULA";
+  dropdownOptions: string[];
   formulaAlias: string;
   formula: string | null;
   methodology: string | null;
@@ -27,6 +29,7 @@ export type LabResultEntryDto = {
   isCalculated: boolean;
   isAbnormal: boolean;
   isCritical: boolean;
+  criticalDirection: "LOW" | "HIGH" | null;
   flag: "H" | "L" | "CRITICAL" | null;
   referenceMin: number | null;
   referenceMax: number | null;
@@ -88,9 +91,6 @@ export type PathologistProfile = {
 
 export type BatchVerifyInput = {
   labResultIds: string[];
-  digitalSignatureUrl?: string | null;
-  medicalLicenseNumber?: string | null;
-  pathologistName?: string | null;
 };
 
 export type RerunInput = {

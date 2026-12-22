@@ -76,19 +76,10 @@ export const env = {
     .filter(Boolean),
   logLevel: process.env.LOG_LEVEL ?? "info",
   /**
-   * When true, creates a demo user on startup and exposes the demo tenant in `GET /tenants`.
-   * Defaults to on in non-production when unset; set `AUTH_SEED_DEMO_USER=false` to disable.
+   * When true, seeds demo accounts (known passwords) on startup. Explicit opt-in only: it is
+   * never enabled by default, and production refuses to start with it on.
    */
-  authSeedDemoUser: (() => {
-    const v = process.env.AUTH_SEED_DEMO_USER;
-    if (v === "true") {
-      return true;
-    }
-    if (v === "false") {
-      return false;
-    }
-    return parseNodeEnv(process.env.NODE_ENV) !== "production";
-  })(),
+  authSeedDemoUser: process.env.AUTH_SEED_DEMO_USER === "true",
   reportEncryptionKey: readSecretOrValue(process.env.REPORT_ENCRYPTION_KEY, process.env.REPORT_ENCRYPTION_KEY_FILE) || "diaglab-dev-report-key-32chars!!",
   publicVerifyBaseUrl: process.env.PUBLIC_VERIFY_BASE_URL ?? "https://yourlab.com/verify",
   publicApiBaseUrl: process.env.PUBLIC_API_BASE_URL ?? "http://127.0.0.1:5000",
@@ -103,7 +94,7 @@ export const env = {
   authSeedEmail: process.env.AUTH_SEED_EMAIL ?? "admin@demo.local",
   authSeedPassword: process.env.AUTH_SEED_PASSWORD ?? "DemoPass123!",
   /** TCP port for HL7/ASTM analyzers (Sysmex, Roche, Mindray). Default 5000. */
-  analyzerTcpPort: Number(process.env.ANALYZER_TCP_PORT ?? "5000") || 5000,
+  analyzerTcpPort: Number(process.env.ANALYZER_TCP_PORT ?? "5100") || 5100,
   analyzerGatewayEnabled: process.env.ANALYZER_GATEWAY_ENABLED !== "false",
   analyzerDefaultTenantId:
     process.env.ANALYZER_DEFAULT_TENANT_ID ?? process.env.AUTH_SEED_TENANT_ID ?? "demo",

@@ -1,16 +1,46 @@
 import { randomUUID } from "crypto";
 import { db } from "../../database/postgres";
 import { env } from "../../config/env";
-import { Department, ParameterDetail, ParameterNormalRangeRule, Test, TestParameter, TestStudioPayload, ParameterInputType } from "./catalog.types";
-import { aliasFromParameterName } from "../lab-results/formula.engine";
+import {
+  Department,
+  ParameterDetail,
+  ParameterInputType,
+  ParameterNormalRangeRule,
+  Test,
+  TestPackage,
+  TestParameter,
+  TestStudioPayload
+} from "./catalog.types";
+import {
+  aliasFromParameterName,
+  topologicalSortParameters,
+  validateFormulaSyntax
+} from "../lab-results/formula.engine";
 import { AppError } from "../../common/errors/AppError";
 import { HTTP_STATUS } from "../../common/constants/httpStatus";
+import { cloneParameter, detachParameterForTest, listOtherTestsSharingParameters } from "./parameterDecoupling";
 
 const ensurePg = (): void => {
   if (!env.databaseUrl) {
     throw new AppError("Database not configured", HTTP_STATUS.INTERNAL_SERVER_ERROR, "DB_NOT_CONFIGURED");
   }
 };
+
+const toDays = (years: number | null | undefined, days: number | null | undefined): number | null => {
+  if (days != null && Number.isFinite(days)) return Math.round(days);
+  if (years != null && Number.isFinite(years)) return Math.round(years * 365.25);
+  return null;
+};
+
+const mapTestRow = (r: Record<string, unknown>): Test => ({
+  id: r.id as string,
+  departmentId: r.department_id as string,
+  name: r.name as string,
+  code: (r.code as string | null) ?? null,
+  priceMinor: Number(r.price_minor ?? 0),
+  sampleType: (r.sample_type as string) ?? "BLOOD",
+  tubeColor: (r.tube_color as string) ?? "PURPLE"
+});
 
 const mapParameterRow = (r: Record<string, unknown>): ParameterDetail => ({
   id: r.id as string,
@@ -26,6 +56,152 @@ const mapParameterRow = (r: Record<string, unknown>): ParameterDetail => ({
   methodology: (r.methodology as string | null) ?? null,
   analyzerCode: (r.analyzer_code as string | null) ?? null
 });
+
+const assertDepartmentOwned = async (tenantId: string, departmentId: string): Promise<void> => {
+  const res = await db.query(`SELECT 1 FROM departments WHERE id = $1 AND tenant_id = $2 LIMIT 1`, [
+    departmentId,
+    tenantId
+  ]);
+  if (res.rowCount === 0) {
+    throw new AppError("Department not found for tenant", HTTP_STATUS.NOT_FOUND, "DEPARTMENT_NOT_FOUND");
+  }
+};
+
+const assertTestOwned = async (tenantId: string, testId: string): Promise<void> => {
+  const res = await db.query(`SELECT 1 FROM tests WHERE id = $1 AND tenant_id = $2 LIMIT 1`, [testId, tenantId]);
+  if (res.rowCount === 0) {
+    throw new AppError("Test not found for tenant", HTTP_STATUS.NOT_FOUND, "TEST_NOT_FOUND");
+  }
+};
+
+const assertParameterOwned = async (tenantId: string, parameterId: string): Promise<void> => {
+  const res = await db.query(`SELECT 1 FROM parameters WHERE id = $1 AND tenant_id = $2 LIMIT 1`, [
+    parameterId,
+    tenantId
+  ]);
+  if (res.rowCount === 0) {
+    throw new AppError("Parameter not found for tenant", HTTP_STATUS.NOT_FOUND, "PARAMETER_NOT_FOUND");
+  }
+};
+
+const validateRangesAndCriticals = (
+  rules: Array<Omit<ParameterNormalRangeRule, "id">>,
+  criticalLow: number | null,
+  criticalHigh: number | null
+): void => {
+  if (criticalLow != null && criticalHigh != null && criticalLow >= criticalHigh) {
+    throw new AppError("criticalLow must be less than criticalHigh", HTTP_STATUS.BAD_REQUEST, "INVALID_CRITICAL_LIMITS");
+  }
+
+  const byGender = new Map<string, Array<{ min: number; max: number }>>();
+  for (const r of rules) {
+    const minD = toDays(r.ageMin, r.ageMinDays);
+    const maxD = toDays(r.ageMax, r.ageMaxDays);
+    if (minD != null && maxD != null && minD > maxD) {
+      throw new AppError("ageMin must be <= ageMax", HTTP_STATUS.BAD_REQUEST, "INVALID_AGE_RANGE");
+    }
+    if (r.normalMin != null && r.normalMax != null && r.normalMin > r.normalMax) {
+      throw new AppError("normalMin must be <= normalMax", HTTP_STATUS.BAD_REQUEST, "INVALID_NORMAL_RANGE");
+    }
+    if (criticalLow != null && r.normalMin != null && criticalLow >= r.normalMin) {
+      throw new AppError(
+        `criticalLow (${criticalLow}) must be less than normalMin (${r.normalMin})`,
+        HTTP_STATUS.BAD_REQUEST,
+        "INVALID_CRITICAL_LIMITS"
+      );
+    }
+    if (criticalHigh != null && r.normalMax != null && criticalHigh <= r.normalMax) {
+      throw new AppError(
+        `criticalHigh (${criticalHigh}) must be greater than normalMax (${r.normalMax})`,
+        HTTP_STATUS.BAD_REQUEST,
+        "INVALID_CRITICAL_LIMITS"
+      );
+    }
+
+    const lo = minD ?? 0;
+    const hi = maxD ?? Number.POSITIVE_INFINITY;
+    const list = byGender.get(r.gender) ?? [];
+    for (const prev of list) {
+      if (lo < prev.max && prev.min < hi) {
+        throw new AppError(
+          `Overlapping or duplicate age band for gender ${r.gender}`,
+          HTTP_STATUS.BAD_REQUEST,
+          "OVERLAPPING_RANGE_BAND"
+        );
+      }
+    }
+    list.push({ min: lo, max: hi });
+    byGender.set(r.gender, list);
+  }
+};
+
+const validateTestFormulas = async (
+  tenantId: string,
+  testId: string,
+  override?: { id: string; name: string; formulaAlias: string; formula: string | null }
+): Promise<void> => {
+  const rows = await db.query(
+    `SELECT p.id, p.name, p.formula, p.formula_alias
+     FROM test_parameter_assignments a
+     JOIN parameters p ON p.id = a.parameter_id AND p.tenant_id = a.tenant_id
+     WHERE a.tenant_id = $1 AND a.test_id = $2`,
+    [tenantId, testId]
+  );
+
+  const list: Array<{ id: string; formulaAlias: string; formula: string | null }> = rows.rows.map((r: any) => ({
+    id: r.id as string,
+    formulaAlias: ((r.formula_alias as string | null) || aliasFromParameterName(r.name as string)).trim(),
+    formula: (r.formula as string | null) ?? null
+  }));
+
+  if (override) {
+    const idx = list.findIndex((x) => x.id === override.id);
+    const entry = {
+      id: override.id,
+      formulaAlias: (override.formulaAlias || aliasFromParameterName(override.name)).trim(),
+      formula: override.formula
+    };
+    if (idx >= 0) list[idx] = entry;
+    else list.push(entry);
+  }
+
+  // Unique aliases within the test
+  const seen = new Set<string>();
+  for (const p of list) {
+    if (seen.has(p.formulaAlias)) {
+      throw new AppError(
+        `Duplicate formula alias '${p.formulaAlias}' in test`,
+        HTTP_STATUS.BAD_REQUEST,
+        "DUPLICATE_FORMULA_ALIAS"
+      );
+    }
+    seen.add(p.formulaAlias);
+  }
+
+  // Syntax & unknown dependency checks
+  for (const p of list) {
+    if (!p.formula || !p.formula.trim()) continue;
+    const syntax = validateFormulaSyntax(p.formula);
+    if (!syntax.valid) {
+      throw new AppError(`Invalid formula for '${p.formulaAlias}': ${syntax.error}`, HTTP_STATUS.BAD_REQUEST, "INVALID_FORMULA");
+    }
+    for (const dep of syntax.dependencies) {
+      if (!seen.has(dep)) {
+        throw new AppError(
+          `Formula for '${p.formulaAlias}' references unknown parameter alias '${dep}'`,
+          HTTP_STATUS.BAD_REQUEST,
+          "UNKNOWN_FORMULA_ALIAS"
+        );
+      }
+    }
+  }
+
+  // Cycle detection
+  const topo = topologicalSortParameters(list);
+  if (topo.cycleError) {
+    throw new AppError(topo.cycleError, HTTP_STATUS.BAD_REQUEST, "CIRCULAR_FORMULA");
+  }
+};
 
 export const catalogRepository = {
   async listDepartments(tenantId: string): Promise<Department[]> {
@@ -48,17 +224,8 @@ export const catalogRepository = {
       [id, tenantId, cleaned]
     );
     const row = result.rows[0] as { id: string; name: string } | undefined;
-    // If RETURNING didn't return (shouldn't happen), read back.
     if (!row) {
-      const read = await db.query(`SELECT id, name FROM departments WHERE tenant_id = $1 AND name = $2 LIMIT 1`, [
-        tenantId,
-        cleaned
-      ]);
-      const r = read.rows[0] as { id: string; name: string } | undefined;
-      if (!r) {
-        throw new AppError("Department create failed", HTTP_STATUS.INTERNAL_SERVER_ERROR, "DEPARTMENT_CREATE_FAILED");
-      }
-      return { id: r.id, name: r.name };
+      throw new AppError("Department create failed", HTTP_STATUS.INTERNAL_SERVER_ERROR, "DEPARTMENT_CREATE_FAILED");
     }
     return { id: row.id, name: row.name };
   },
@@ -66,37 +233,194 @@ export const catalogRepository = {
   async listTestsForDepartment(tenantId: string, departmentId: string): Promise<Test[]> {
     ensurePg();
     const result = await db.query(
-      `SELECT id, department_id, name, code
+      `SELECT id, department_id, name, code, price_minor, sample_type, tube_color
        FROM tests
        WHERE tenant_id = $1 AND department_id = $2
        ORDER BY name ASC`,
       [tenantId, departmentId]
     );
-    return result.rows.map((r: { id: string; department_id: string; name: string; code: string | null }) => ({
-      id: r.id,
-      departmentId: r.department_id,
-      name: r.name,
-      code: r.code
-    }));
+    return result.rows.map((r: Record<string, unknown>) => mapTestRow(r));
   },
 
   async createTest(
     tenantId: string,
-    input: { departmentId: string; name: string; code?: string | null }
+    input: {
+      departmentId: string;
+      name: string;
+      code?: string | null;
+      priceMinor?: number;
+      sampleType?: string;
+      tubeColor?: string;
+    }
   ): Promise<Test> {
     ensurePg();
+    // H11: Verify department belongs to tenant
+    await assertDepartmentOwned(tenantId, input.departmentId);
     const id = randomUUID();
     const cleaned = input.name.trim();
     const code = input.code?.trim() ? input.code.trim() : null;
+    const priceMinor = input.priceMinor ?? 0;
+    const sampleType = input.sampleType?.trim() || "BLOOD";
+    const tubeColor = input.tubeColor?.trim() || "PURPLE";
+    // L4: Do NOT overwrite code on conflict
     const result = await db.query(
-      `INSERT INTO tests (id, tenant_id, department_id, name, code)
-       VALUES ($1,$2,$3,$4,$5)
-       ON CONFLICT (tenant_id, department_id, name) DO UPDATE SET code = EXCLUDED.code, updated_at = NOW()
-       RETURNING id, department_id, name, code`,
-      [id, tenantId, input.departmentId, cleaned, code]
+      `INSERT INTO tests (id, tenant_id, department_id, name, code, price_minor, sample_type, tube_color)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+       ON CONFLICT (tenant_id, department_id, name) DO UPDATE SET updated_at = NOW()
+       RETURNING id, department_id, name, code, price_minor, sample_type, tube_color`,
+      [id, tenantId, input.departmentId, cleaned, code, priceMinor, sampleType, tubeColor]
     );
-    const row = result.rows[0] as { id: string; department_id: string; name: string; code: string | null };
-    return { id: row.id, departmentId: row.department_id, name: row.name, code: row.code };
+    return mapTestRow(result.rows[0]);
+  },
+
+  async updateTest(
+    tenantId: string,
+    testId: string,
+    input: Partial<{
+      name: string;
+      code: string | null;
+      priceMinor: number;
+      sampleType: string;
+      tubeColor: string;
+    }>
+  ): Promise<Test> {
+    ensurePg();
+    await assertTestOwned(tenantId, testId);
+    const existingRes = await db.query(
+      `SELECT id, department_id, name, code, price_minor, sample_type, tube_color
+       FROM tests WHERE tenant_id = $1 AND id = $2 LIMIT 1`,
+      [tenantId, testId]
+    );
+    const cur = mapTestRow(existingRes.rows[0]);
+    const result = await db.query(
+      `UPDATE tests
+       SET name = $3, code = $4, price_minor = $5, sample_type = $6, tube_color = $7, updated_at = NOW()
+       WHERE tenant_id = $1 AND id = $2
+       RETURNING id, department_id, name, code, price_minor, sample_type, tube_color`,
+      [
+        tenantId,
+        testId,
+        input.name?.trim() ?? cur.name,
+        input.code !== undefined ? (input.code?.trim() || null) : cur.code,
+        input.priceMinor !== undefined ? input.priceMinor : cur.priceMinor,
+        input.sampleType?.trim() ?? cur.sampleType,
+        input.tubeColor?.trim() ?? cur.tubeColor
+      ]
+    );
+    return mapTestRow(result.rows[0]);
+  },
+
+  // H4: Test Packages CRUD
+  async listPackages(tenantId: string): Promise<TestPackage[]> {
+    ensurePg();
+    const pkgs = await db.query(
+      `SELECT id, name, code, price_minor FROM test_packages WHERE tenant_id = $1 ORDER BY name ASC`,
+      [tenantId]
+    );
+    const items = await db.query(
+      `SELECT package_id, test_id FROM test_package_items WHERE tenant_id = $1`,
+      [tenantId]
+    );
+    const byPkg = new Map<string, string[]>();
+    for (const row of items.rows as Array<{ package_id: string; test_id: string }>) {
+      const list = byPkg.get(row.package_id) ?? [];
+      list.push(row.test_id);
+      byPkg.set(row.package_id, list);
+    }
+    return pkgs.rows.map((p: any) => ({
+      id: p.id as string,
+      name: p.name as string,
+      code: (p.code as string | null) ?? null,
+      priceMinor: Number(p.price_minor ?? 0),
+      testIds: byPkg.get(p.id as string) ?? []
+    }));
+  },
+
+  async createPackage(
+    tenantId: string,
+    input: { name: string; code?: string | null; priceMinor: number; testIds: string[] }
+  ): Promise<TestPackage> {
+    ensurePg();
+    const uniqueTestIds = Array.from(new Set(input.testIds));
+    for (const tid of uniqueTestIds) {
+      await assertTestOwned(tenantId, tid);
+    }
+    const id = randomUUID();
+    await db.transaction(async (client) => {
+      await client.query(
+        `INSERT INTO test_packages (id, tenant_id, name, code, price_minor)
+         VALUES ($1,$2,$3,$4,$5)`,
+        [id, tenantId, input.name.trim(), input.code?.trim() || null, input.priceMinor]
+      );
+      for (const tid of uniqueTestIds) {
+        await client.query(
+          `INSERT INTO test_package_items (id, tenant_id, package_id, test_id)
+           VALUES ($1,$2,$3,$4)
+           ON CONFLICT (tenant_id, package_id, test_id) DO NOTHING`,
+          [randomUUID(), tenantId, id, tid]
+        );
+      }
+    });
+    return {
+      id,
+      name: input.name.trim(),
+      code: input.code?.trim() || null,
+      priceMinor: input.priceMinor,
+      testIds: uniqueTestIds
+    };
+  },
+
+  async updatePackage(
+    tenantId: string,
+    packageId: string,
+    input: { name: string; code?: string | null; priceMinor: number; testIds: string[] }
+  ): Promise<TestPackage> {
+    ensurePg();
+    const existing = await db.query(
+      `SELECT 1 FROM test_packages WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+      [packageId, tenantId]
+    );
+    if (existing.rowCount === 0) {
+      throw new AppError("Package not found", HTTP_STATUS.NOT_FOUND, "PACKAGE_NOT_FOUND");
+    }
+    const uniqueTestIds = Array.from(new Set(input.testIds));
+    for (const tid of uniqueTestIds) {
+      await assertTestOwned(tenantId, tid);
+    }
+    await db.transaction(async (client) => {
+      await client.query(
+        `UPDATE test_packages SET name = $3, code = $4, price_minor = $5, updated_at = NOW()
+         WHERE tenant_id = $1 AND id = $2`,
+        [tenantId, packageId, input.name.trim(), input.code?.trim() || null, input.priceMinor]
+      );
+      await client.query(`DELETE FROM test_package_items WHERE tenant_id = $1 AND package_id = $2`, [
+        tenantId,
+        packageId
+      ]);
+      for (const tid of uniqueTestIds) {
+        await client.query(
+          `INSERT INTO test_package_items (id, tenant_id, package_id, test_id)
+           VALUES ($1,$2,$3,$4)
+           ON CONFLICT (tenant_id, package_id, test_id) DO NOTHING`,
+          [randomUUID(), tenantId, packageId, tid]
+        );
+      }
+    });
+    return {
+      id: packageId,
+      name: input.name.trim(),
+      code: input.code?.trim() || null,
+      priceMinor: input.priceMinor,
+      testIds: uniqueTestIds
+    };
+  },
+
+  async deletePackage(tenantId: string, packageId: string): Promise<void> {
+    ensurePg();
+    const res = await db.query(`DELETE FROM test_packages WHERE tenant_id = $1 AND id = $2`, [tenantId, packageId]);
+    if (res.rowCount === 0) {
+      throw new AppError("Package not found", HTTP_STATUS.NOT_FOUND, "PACKAGE_NOT_FOUND");
+    }
   },
 
   async listAllParameters(
@@ -135,11 +459,21 @@ export const catalogRepository = {
     const id = randomUUID();
     const cleaned = input.name.trim();
     const unit = input.unit?.trim() ? input.unit.trim() : null;
-    const valueType = input.inputType === "TEXT" || input.valueType === "TEXT" ? "TEXT" : "NUMERIC";
-    const inputType = input.inputType ?? (valueType === "TEXT" ? "TEXT" : "NUMERIC");
-    const formulaAlias =
-      input.formulaAlias?.trim() ||
-      (input.formula?.trim() ? aliasFromParameterName(cleaned) : null);
+    // M3: Derive value_type consistently from inputType
+    const inputType = input.inputType ?? (input.valueType === "TEXT" ? "TEXT" : "NUMERIC");
+    const valueType =
+      input.valueType ?? (inputType === "TEXT" || inputType === "DROPDOWN" ? "TEXT" : "NUMERIC");
+    // H2: Always keep a formulaAlias (default from name)
+    const formulaAlias = input.formulaAlias?.trim() || aliasFromParameterName(cleaned);
+    const formula = input.formula?.trim() || null;
+
+    if (formula) {
+      const syntax = validateFormulaSyntax(formula);
+      if (!syntax.valid) {
+        throw new AppError(`Invalid formula: ${syntax.error}`, HTTP_STATUS.BAD_REQUEST, "INVALID_FORMULA");
+      }
+    }
+
     const result = await db.query(
       `INSERT INTO parameters
        (id, tenant_id, name, unit, value_type, input_type, formula, formula_alias,
@@ -153,7 +487,7 @@ export const catalogRepository = {
         unit,
         valueType,
         inputType,
-        input.formula?.trim() || null,
+        formula,
         formulaAlias,
         JSON.stringify(input.dropdownOptions ?? []),
         input.criticalLow ?? null,
@@ -200,16 +534,36 @@ export const catalogRepository = {
     const name = input.name?.trim() ?? existing.name;
     const unit = input.unit !== undefined ? input.unit : existing.unit;
     const inputType = input.inputType ?? existing.inputType;
+    // M3: Set value_type from submitted inputType (switching TEXT->NUMERIC updates value_type)
     const valueType =
-      input.valueType ??
-      (inputType === "TEXT" ? "TEXT" : existing.valueType);
-    const formula = input.formula !== undefined ? input.formula : existing.formula;
+      input.valueType ?? (inputType === "TEXT" || inputType === "DROPDOWN" ? "TEXT" : "NUMERIC");
+    const formula = input.formula !== undefined ? (input.formula?.trim() || null) : existing.formula;
+    // H2: Always keep formulaAlias for every parameter
     const formulaAlias =
       input.formulaAlias !== undefined
-        ? input.formulaAlias
-        : formula
-          ? existing.formulaAlias ?? aliasFromParameterName(name)
-          : null;
+        ? (input.formulaAlias?.trim() || aliasFromParameterName(name))
+        : (existing.formulaAlias || aliasFromParameterName(name));
+
+    if (formula) {
+      const syntax = validateFormulaSyntax(formula);
+      if (!syntax.valid) {
+        throw new AppError(`Invalid formula: ${syntax.error}`, HTTP_STATUS.BAD_REQUEST, "INVALID_FORMULA");
+      }
+    }
+
+    // H6: Validate formula references & alias uniqueness across all tests using this parameter
+    const assignedTests = await db.query(
+      `SELECT test_id FROM test_parameter_assignments WHERE tenant_id = $1 AND parameter_id = $2`,
+      [tenantId, parameterId]
+    );
+    for (const row of assignedTests.rows as Array<{ test_id: string }>) {
+      await validateTestFormulas(tenantId, row.test_id, {
+        id: parameterId,
+        name,
+        formulaAlias,
+        formula
+      });
+    }
 
     const result = await db.query(
       `UPDATE parameters SET
@@ -243,22 +597,28 @@ export const catalogRepository = {
     const testRow = await db.query(
       `SELECT t.*, d.name AS department_name
        FROM tests t
-       JOIN departments d ON d.id = t.department_id
+       JOIN departments d ON d.id = t.department_id AND d.tenant_id = t.tenant_id
        WHERE t.tenant_id = $1 AND t.id = $2`,
       [tenantId, testId]
     );
     if (!testRow.rows[0]) return null;
 
     const t = testRow.rows[0];
+    // H11: Tenant-scoped join
     const params = await db.query(
       `SELECT p.*, a.id AS assignment_id, a.test_id, a.sort_index
        FROM test_parameter_assignments a
-       JOIN parameters p ON p.id = a.parameter_id
+       JOIN parameters p ON p.id = a.parameter_id AND p.tenant_id = a.tenant_id
        WHERE a.tenant_id = $1 AND a.test_id = $2
        ORDER BY a.sort_index ASC, p.name ASC`,
       [tenantId, testId]
     );
 
+    const sharing = await listOtherTestsSharingParameters(
+      tenantId,
+      testId,
+      (params.rows as Array<{ id: string }>).map((r) => r.id)
+    );
     const parameters = [];
     for (const row of params.rows) {
       const detail = mapParameterRow(row);
@@ -278,17 +638,13 @@ export const catalogRepository = {
         criticalHigh: detail.criticalHigh,
         methodology: detail.methodology,
         analyzerCode: detail.analyzerCode,
-        ranges
+        ranges,
+        sharedWithTests: sharing.get(detail.id) ?? []
       });
     }
 
     return {
-      test: {
-        id: t.id as string,
-        departmentId: t.department_id as string,
-        name: t.name as string,
-        code: (t.code as string | null) ?? null
-      },
+      test: mapTestRow(t),
       departmentName: t.department_name as string,
       parameters
     };
@@ -309,10 +665,55 @@ export const catalogRepository = {
       methodology?: string | null;
       analyzerCode?: string | null;
       sortIndex?: number;
+      reuseExisting?: boolean;
       ranges?: Array<Omit<ParameterNormalRangeRule, "id">>;
     }
   ): Promise<ParameterDetail> {
-    const parameter = await this.createParameter(tenantId, input);
+    ensurePg();
+    // H11: Verify test belongs to tenant
+    await assertTestOwned(tenantId, testId);
+
+    if (input.ranges?.length) {
+      validateRangesAndCriticals(input.ranges, input.criticalLow ?? null, input.criticalHigh ?? null);
+    }
+
+    // M4: `reuseExisting` starts from an existing definition (same name+unit in this lab). If that
+    // parameter belongs to another test, this test gets its own copy so the two stay independent.
+    let parameter: ParameterDetail | null = null;
+    if (input.reuseExisting) {
+      const existing = await db.query(
+        `SELECT p.*, EXISTS (
+           SELECT 1 FROM test_parameter_assignments a
+           WHERE a.tenant_id = p.tenant_id AND a.parameter_id = p.id AND a.test_id = $4
+         ) AS on_this_test
+         FROM parameters p
+         WHERE p.tenant_id = $1 AND LOWER(p.name) = LOWER($2) AND COALESCE(LOWER(p.unit), '') = COALESCE(LOWER($3), '')
+         ORDER BY on_this_test DESC
+         LIMIT 1`,
+        [tenantId, input.name.trim(), input.unit?.trim() ?? null, testId]
+      );
+      const row = existing.rows[0] as (Record<string, unknown> & { on_this_test: boolean }) | undefined;
+      if (row?.on_this_test) {
+        parameter = mapParameterRow(row);
+      } else if (row) {
+        const copyId = await db.transaction((client) => cloneParameter(client, tenantId, row.id as string));
+        parameter = await this.getParameterById(tenantId, copyId);
+      }
+    }
+
+    const formulaAlias = (input.formulaAlias?.trim() || aliasFromParameterName(input.name.trim()));
+    // H6: Validate formula & alias uniqueness before persisting
+    await validateTestFormulas(tenantId, testId, {
+      id: parameter?.id ?? "__new__",
+      name: input.name.trim(),
+      formulaAlias,
+      formula: input.formula?.trim() || null
+    });
+
+    if (!parameter) {
+      parameter = await this.createParameter(tenantId, input);
+    }
+
     await this.assignParameterToTest(tenantId, {
       testId,
       parameterId: parameter.id,
@@ -328,7 +729,7 @@ export const catalogRepository = {
     tenantId: string,
     parameterId: string,
     input: {
-      parameter: Partial<{
+      parameter?: Partial<{
         name: string;
         unit: string | null;
         inputType: ParameterInputType;
@@ -341,9 +742,33 @@ export const catalogRepository = {
         analyzerCode: string | null;
       }>;
       ranges?: Array<Omit<ParameterNormalRangeRule, "id">>;
+      /** Test being edited. Unless `applyToAllTests`, a shared parameter is copied for this test first. */
+      testId?: string;
+      applyToAllTests?: boolean;
     }
   ): Promise<ParameterDetail> {
-    const updated = await this.updateParameter(tenantId, parameterId, input.parameter);
+    if (input.testId && !input.applyToAllTests) {
+      const testId = input.testId;
+      await assertTestOwned(tenantId, testId);
+      parameterId = await db.transaction((client) => detachParameterForTest(client, tenantId, testId, parameterId));
+    }
+    const existing = await this.getParameterById(tenantId, parameterId);
+    if (!existing) {
+      throw new AppError("Parameter not found", HTTP_STATUS.NOT_FOUND, "PARAMETER_NOT_FOUND");
+    }
+    const nextCritLow =
+      input.parameter?.criticalLow !== undefined ? input.parameter.criticalLow : existing.criticalLow;
+    const nextCritHigh =
+      input.parameter?.criticalHigh !== undefined ? input.parameter.criticalHigh : existing.criticalHigh;
+
+    if (input.ranges) {
+      validateRangesAndCriticals(input.ranges, nextCritLow, nextCritHigh);
+    }
+
+    const updated = input.parameter
+      ? await this.updateParameter(tenantId, parameterId, input.parameter)
+      : existing;
+
     if (input.ranges) {
       await this.replaceRangesForParameter(tenantId, parameterId, input.ranges);
     }
@@ -359,9 +784,10 @@ export const catalogRepository = {
          a.test_id,
          p.name,
          p.unit,
-         p.value_type
+         p.value_type,
+         p.input_type
        FROM test_parameter_assignments a
-       JOIN parameters p ON p.id = a.parameter_id
+       JOIN parameters p ON p.id = a.parameter_id AND p.tenant_id = a.tenant_id
        WHERE a.tenant_id = $1 AND a.test_id = $2
        ORDER BY a.sort_index ASC, p.name ASC`,
       [tenantId, testId]
@@ -374,29 +800,52 @@ export const catalogRepository = {
         name: string;
         unit: string | null;
         value_type: "NUMERIC" | "TEXT";
+        input_type: ParameterInputType;
       }) => ({
         id: r.parameter_id,
         assignmentId: r.assignment_id,
         testId: r.test_id,
         name: r.name,
         unit: r.unit,
-        valueType: r.value_type
+        valueType: r.value_type,
+        inputType: r.input_type
       })
     );
   },
 
-  async assignParameterToTest(tenantId: string, input: { testId: string; parameterId: string; sortIndex?: number }): Promise<void> {
+  async assignParameterToTest(
+    tenantId: string,
+    input: { testId: string; parameterId: string; sortIndex?: number }
+  ): Promise<void> {
     ensurePg();
-    const id = randomUUID();
+    // H11: Verify both test and parameter belong to tenant
+    await assertTestOwned(tenantId, input.testId);
+    await assertParameterOwned(tenantId, input.parameterId);
     const sortIndex = Number.isInteger(input.sortIndex) ? (input.sortIndex as number) : 0;
-    await db.query(
-      `INSERT INTO test_parameter_assignments (id, tenant_id, test_id, parameter_id, sort_index)
-       VALUES ($1,$2,$3,$4,$5)
-       ON CONFLICT (tenant_id, test_id, parameter_id) DO UPDATE SET
-         sort_index = EXCLUDED.sort_index,
-         updated_at = NOW()`,
-      [id, tenantId, input.testId, input.parameterId, sortIndex]
-    );
+    await db.transaction(async (client) => {
+      // A parameter already used by another test is copied, so each test keeps its own configuration.
+      const usedElsewhere = await client.query(
+        `SELECT 1 FROM test_parameter_assignments
+         WHERE tenant_id = $1 AND parameter_id = $2 AND test_id <> $3
+           AND NOT EXISTS (
+             SELECT 1 FROM test_parameter_assignments
+             WHERE tenant_id = $1 AND parameter_id = $2 AND test_id = $3
+           )
+         LIMIT 1`,
+        [tenantId, input.parameterId, input.testId]
+      );
+      const parameterId = usedElsewhere.rows.length
+        ? await cloneParameter(client, tenantId, input.parameterId)
+        : input.parameterId;
+      await client.query(
+        `INSERT INTO test_parameter_assignments (id, tenant_id, test_id, parameter_id, sort_index)
+         VALUES ($1,$2,$3,$4,$5)
+         ON CONFLICT (tenant_id, test_id, parameter_id) DO UPDATE SET
+           sort_index = EXCLUDED.sort_index,
+           updated_at = NOW()`,
+        [randomUUID(), tenantId, input.testId, parameterId, sortIndex]
+      );
+    });
   },
 
   async unassignParameterFromTest(tenantId: string, input: { testId: string; parameterId: string }): Promise<void> {
@@ -410,10 +859,10 @@ export const catalogRepository = {
   async listRangesForParameter(tenantId: string, parameterId: string): Promise<ParameterNormalRangeRule[]> {
     ensurePg();
     const result = await db.query(
-      `SELECT id, gender, age_min, age_max, normal_min, normal_max
+      `SELECT id, gender, age_min, age_max, age_min_days, age_max_days, normal_min, normal_max
        FROM parameter_normal_ranges
        WHERE tenant_id = $1 AND parameter_id = $2
-       ORDER BY gender ASC, age_min ASC NULLS FIRST, age_max ASC NULLS LAST`,
+       ORDER BY gender ASC, COALESCE(age_min_days, age_min * 365) ASC NULLS FIRST, COALESCE(age_max_days, age_max * 365) ASC NULLS LAST`,
       [tenantId, parameterId]
     );
     return result.rows.map(
@@ -422,6 +871,8 @@ export const catalogRepository = {
         gender: string;
         age_min: number | null;
         age_max: number | null;
+        age_min_days: number | null;
+        age_max_days: number | null;
         normal_min: string | number | null;
         normal_max: string | number | null;
       }) => ({
@@ -429,6 +880,8 @@ export const catalogRepository = {
         gender: r.gender as ParameterNormalRangeRule["gender"],
         ageMin: r.age_min,
         ageMax: r.age_max,
+        ageMinDays: r.age_min_days,
+        ageMaxDays: r.age_max_days,
         normalMin: r.normal_min == null ? null : Number(r.normal_min),
         normalMax: r.normal_max == null ? null : Number(r.normal_max)
       })
@@ -441,6 +894,12 @@ export const catalogRepository = {
     rules: Array<Omit<ParameterNormalRangeRule, "id">>
   ): Promise<void> {
     ensurePg();
+    // H11: Verify parameter belongs to tenant
+    await assertParameterOwned(tenantId, parameterId);
+    const param = await this.getParameterById(tenantId, parameterId);
+    // M1: Validate ranges & criticals
+    validateRangesAndCriticals(rules, param?.criticalLow ?? null, param?.criticalHigh ?? null);
+
     await db.transaction(async (client) => {
       await client.query(`DELETE FROM parameter_normal_ranges WHERE tenant_id = $1 AND parameter_id = $2`, [
         tenantId,
@@ -449,17 +908,23 @@ export const catalogRepository = {
 
       for (const rule of rules) {
         const id = randomUUID();
+        const ageMinDays = toDays(rule.ageMin, rule.ageMinDays);
+        const ageMaxDays = toDays(rule.ageMax, rule.ageMaxDays);
+        const ageMinInt = rule.ageMin != null ? Math.floor(rule.ageMin) : null;
+        const ageMaxInt = rule.ageMax != null ? Math.ceil(rule.ageMax) : null;
         await client.query(
           `INSERT INTO parameter_normal_ranges
-           (id, tenant_id, parameter_id, gender, age_min, age_max, normal_min, normal_max)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+           (id, tenant_id, parameter_id, gender, age_min, age_max, age_min_days, age_max_days, normal_min, normal_max)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
           [
             id,
             tenantId,
             parameterId,
             rule.gender,
-            rule.ageMin,
-            rule.ageMax,
+            ageMinInt,
+            ageMaxInt,
+            ageMinDays,
+            ageMaxDays,
             rule.normalMin,
             rule.normalMax
           ]
@@ -468,4 +933,3 @@ export const catalogRepository = {
     });
   }
 };
-

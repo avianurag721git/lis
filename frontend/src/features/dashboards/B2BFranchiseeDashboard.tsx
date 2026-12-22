@@ -1,17 +1,16 @@
-import { FormEvent, useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Building2, PackagePlus, Wallet } from "lucide-react";
 import { b2bApi, B2BFranchisee } from "../b2b/b2b.service";
+import { WalletTopupModal } from "../b2b/WalletTopupModal";
 import { money } from "./dashboard.service";
 import { useDashboardRealtime } from "./useDashboardRealtime";
-import { NumberField } from "../../components/NumberField";
 
 export const B2BFranchiseeDashboard = (): JSX.Element => {
   const qc = useQueryClient();
   const [franchiseeId, setFranchiseeId] = useState("");
-  const [rechargeRupees, setRechargeRupees] = useState(2000);
-  const [msg, setMsg] = useState("");
+  const [topupOpen, setTopupOpen] = useState(false);
 
   useDashboardRealtime(["b2b-franchisees", "b2b-wallet"]);
 
@@ -36,28 +35,9 @@ export const B2BFranchiseeDashboard = (): JSX.Element => {
     enabled: Boolean(franchiseeId)
   });
 
-  const rechargeMutation = useMutation({
-    mutationFn: async () => {
-      if (!selected) throw new Error("Select franchisee");
-      const amountMinor = Math.round(rechargeRupees * 100);
-      const session = await b2bApi.recharge(selected.id, amountMinor, "STRIPE");
-      return b2bApi.confirmRecharge(selected.id, {
-        amountMinor,
-        gateway: "STRIPE",
-        gatewayRef: session.paymentIntentId ?? `dash_${Date.now()}`
-      });
-    },
-    onSuccess: async () => {
-      setMsg("Wallet recharged.");
-      await qc.invalidateQueries({ queryKey: ["b2b-wallet"] });
-      await qc.invalidateQueries({ queryKey: ["b2b-franchisees"] });
-    },
-    onError: (err: any) => setMsg(err?.response?.data?.message ?? "Recharge failed")
-  });
-
-  const onRecharge = (e: FormEvent): void => {
-    e.preventDefault();
-    rechargeMutation.mutate();
+  const onCredited = (): void => {
+    void qc.invalidateQueries({ queryKey: ["b2b-wallet"] });
+    void qc.invalidateQueries({ queryKey: ["b2b-franchisees"] });
   };
 
   return (
@@ -137,23 +117,19 @@ export const B2BFranchiseeDashboard = (): JSX.Element => {
                 </article>
               </div>
 
-              <form className="card" onSubmit={onRecharge}>
+              <div className="card">
                 <h2 className="card-title">Recharge wallet</h2>
-                <div className="form-grid">
-                  <label className="form-label">
-                    Amount (₹)
-                    <NumberField
-                      min={100}
-                      value={rechargeRupees}
-                      onValueChange={setRechargeRupees}
-                    />
-                  </label>
-                </div>
-                <button type="submit" className="btn btn-primary mt-2" disabled={rechargeMutation.isPending}>
+                <p className="text-muted">Pay via Razorpay; the wallet is credited after the server verifies the payment.</p>
+                <button type="button" className="btn btn-primary mt-2" onClick={() => setTopupOpen(true)}>
                   Recharge wallet
                 </button>
-                {msg ? <p className="text-muted">{msg}</p> : null}
-              </form>
+              </div>
+              <WalletTopupModal
+                franchisee={selected}
+                open={topupOpen}
+                onClose={() => setTopupOpen(false)}
+                onCredited={onCredited}
+              />
 
               <div className="card table-scroll">
                 <h2 className="card-title">Recent wallet / dispatch activity</h2>

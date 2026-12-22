@@ -12,10 +12,28 @@ import { ROLE_DEFAULT_PERMISSIONS } from "../modules/auth/permissions";
 
 const PLATFORM_TENANT_ID = "platform";
 const PLATFORM_SUBDOMAIN = "platform";
-const SUPER_ADMIN_EMAIL = "admin@lis.com";
-const SUPER_ADMIN_PASS = "password123";
+
+/**
+ * Operator bootstrap. Credentials come from the environment, never from source code, and are
+ * never printed. Refuses to run in production unless ALLOW_PLATFORM_BOOTSTRAP=true is set.
+ */
+function requireBootstrapCredentials(): { email: string; password: string } {
+  const email = (process.env.SUPER_ADMIN_EMAIL ?? "").trim().toLowerCase();
+  const password = process.env.SUPER_ADMIN_PASSWORD ?? "";
+  if (!email || !email.includes("@")) {
+    throw new Error("SUPER_ADMIN_EMAIL is required");
+  }
+  if (password.length < 12 || password.length > 72) {
+    throw new Error("SUPER_ADMIN_PASSWORD must be 12 to 72 characters");
+  }
+  return { email, password };
+}
 
 async function provisionSuperAdminTenant() {
+  if (process.env.NODE_ENV === "production" && process.env.ALLOW_PLATFORM_BOOTSTRAP !== "true") {
+    throw new Error("Refusing to bootstrap the platform tenant in production without ALLOW_PLATFORM_BOOTSTRAP=true");
+  }
+  const { email: SUPER_ADMIN_EMAIL, password: SUPER_ADMIN_PASS } = requireBootstrapCredentials();
   console.log("=== Provisioning Super Admin Tenant and Master Config ===");
 
   const branding = {
@@ -175,35 +193,17 @@ async function provisionSuperAdminTenant() {
     createdAt: new Date().toISOString()
   };
 
-  await upsertAuthUserInDatabase(superAdminUser);
-  console.log(`✓ auth_users: Super Admin user ${SUPER_ADMIN_EMAIL} active and verified`);
-
-  // Also ensure superadmin@platform.local
-  const demoPassHash = await bcrypt.hash("DemoPass123!", 12);
-  const altSuperAdminUser: User = {
-    id: "986588c0-2666-494f-aa11-be12c570b075",
-    tenantId: PLATFORM_TENANT_ID,
-    name: "Platform Super Admin (Secondary)",
-    email: "superadmin@platform.local",
-    passwordHash: demoPassHash,
-    role: "SUPER_ADMIN",
-    customPermissions: permissions,
-    refreshTokenHash: null,
-    createdAt: new Date().toISOString()
-  };
-  await upsertAuthUserInDatabase(altSuperAdminUser);
-  console.log("✓ auth_users: Secondary Super Admin superadmin@platform.local active and verified");
+  await upsertAuthUserInDatabase(superAdminUser, { updatePassword: true });
+  console.log(`✓ auth_users: Super Admin ${SUPER_ADMIN_EMAIL} active`);
 
   console.log("\n==========================================");
-  console.log("🎉 SUPER ADMIN TENANT & ACCOUNTS FULLY SET UP!");
+  console.log("SUPER ADMIN TENANT & ACCOUNT SET UP");
   console.log("==========================================");
   console.log("Tenant / Organization ID : platform");
   console.log("Subdomain                : platform");
-  console.log("Plan                     : ENTERPRISE (All Features Active)");
-  console.log("Primary Owner Email      : admin@lis.com");
-  console.log("Password                 : password123");
-  console.log("Secondary Admin Email    : superadmin@platform.local");
-  console.log("Password                 : DemoPass123!");
+  console.log("Plan                     : ENTERPRISE");
+  console.log(`Owner Email              : ${SUPER_ADMIN_EMAIL}`);
+  console.log("Password                 : (taken from SUPER_ADMIN_PASSWORD, not shown)");
   console.log("==========================================\n");
 
   process.exit(0);

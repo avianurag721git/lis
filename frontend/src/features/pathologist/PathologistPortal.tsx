@@ -1,10 +1,10 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { io, Socket } from "socket.io-client";
-import { env } from "../../utils/env";
+import type { Socket } from "socket.io-client";
 import { useTenant } from "../../modules/tenant/tenant.context";
 import { httpClient } from "../../services/http";
 import {
+  connectRealtime,
   PathologistQueueItem,
   pathologistApi
 } from "./pathologist.service";
@@ -53,8 +53,7 @@ export const PathologistPortal = (): JSX.Element => {
 
   useEffect(() => {
     if (!tenantId) return;
-    const socket: Socket = io(env.apiUrl, { transports: ["websocket", "polling"] });
-    socket.emit("join-tenant", tenantId);
+    const socket: Socket = connectRealtime();
     socket.on("lab-result:technician-approved", () => {
       void qc.invalidateQueries({ queryKey: ["pathologist-queue"] });
     });
@@ -96,15 +95,13 @@ export const PathologistPortal = (): JSX.Element => {
   const batchVerifyMutation = useMutation({
     mutationFn: async (ids: string[]) => {
       if (ids.length === 0) throw new Error("Nothing selected");
-      return pathologistApi.batchVerify({
-        labResultIds: ids,
-        digitalSignatureUrl: profileSig.trim() || null,
-        medicalLicenseNumber: profileLicense || null,
-        pathologistName: profileName || null
-      });
+      return pathologistApi.batchVerify({ labResultIds: ids });
     },
     onSuccess: async (data) => {
-      setMsg(`Verified ${data.verified.length} result(s). Signed PDF generated.`);
+      const finals = data.reports.filter((r) => r.preliminary === false).length;
+      setMsg(
+        `Verified ${data.verified.length} result(s). ${finals} order(s) fully verified and sent; others remain preliminary (staff-only).`
+      );
       setSelectedIds(new Set());
       setSelectedId("");
       await qc.invalidateQueries({ queryKey: ["pathologist-queue"] });
@@ -121,7 +118,7 @@ export const PathologistPortal = (): JSX.Element => {
       });
     },
     onSuccess: async () => {
-      setMsg("Rerun requested — sample returned to technician.");
+      setMsg("Rerun requested — returned to the technician (awaits a received sample if none is in lab).");
       setRerunInstructions("");
       setSelectedId("");
       await qc.invalidateQueries({ queryKey: ["pathologist-queue"] });

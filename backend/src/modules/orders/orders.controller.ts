@@ -5,6 +5,8 @@ import { ordersService } from "./orders.service";
 import { emitOrderBooked } from "../../realtime/sampleEvents";
 import { getOrderPipelineStatus } from "./orderLifecycle.util";
 import { routeParam } from "../../common/http/routeParam";
+import { isFranchiseeUser, resolveFranchiseeScope } from "../b2b/b2b.access";
+import type { BookOrderInput } from "./orders.types";
 
 const ok = <T>(res: Response, data: T, status: number = HTTP_STATUS.OK): void => {
   res.status(status).json({ success: true, data });
@@ -15,9 +17,36 @@ export const bookOrder = async (req: Request, res: Response, next: NextFunction)
     if (!req.tenantId || !req.authUser?.userId) {
       throw new AppError("Auth/tenant context missing", HTTP_STATUS.BAD_REQUEST, "CONTEXT_REQUIRED");
     }
-    const data = await ordersService.book(req.tenantId, req.authUser.userId, req.body);
+    let input = req.body as BookOrderInput;
+    if (isFranchiseeUser(req.authUser.role)) {
+      if (input.collectionType !== "B2B_FRANCHISEE") {
+        throw new AppError("Franchisee accounts can only book B2B orders", HTTP_STATUS.FORBIDDEN, "FRANCHISEE_SCOPE_VIOLATION");
+      }
+      input = { ...input, franchiseeId: await resolveFranchiseeScope(req, input.franchiseeId) };
+    }
+    const data = await ordersService.book(req.tenantId, req.authUser.userId, input, {
+      role: req.authUser.role,
+      permissions: req.authUser.permissions
+    });
     emitOrderBooked(req.tenantId, data.order.id);
     ok(res, data, HTTP_STATUS.CREATED);
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const cancelOrder = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    if (!req.tenantId || !req.authUser?.userId) {
+      throw new AppError("Auth/tenant context missing", HTTP_STATUS.BAD_REQUEST, "CONTEXT_REQUIRED");
+    }
+    const result = await ordersService.cancel(
+      req.tenantId,
+      req.authUser.userId,
+      routeParam(req.params.orderId)!,
+      String((req.body as { reason: string }).reason).trim()
+    );
+    ok(res, result);
   } catch (err) {
     next(err);
   }
@@ -59,10 +88,6 @@ export const getOrderPipeline = async (req: Request, res: Response, next: NextFu
     const pipeline = await getOrderPipelineStatus(req.tenantId, orderId);
     ok(res, { pipeline });
   } catch (err) {
-    if (err instanceof Error && err.message === "ORDER_NOT_FOUND") {
-      next(new AppError("Order not found", HTTP_STATUS.NOT_FOUND, "ORDER_NOT_FOUND"));
-      return;
-    }
     next(err);
   }
 };

@@ -29,7 +29,7 @@ const parseJsonFromLlm = (text: string): PrescriptionOcrResult => {
 
 const callOpenAiVision = async (base64: string, mimeType: string): Promise<PrescriptionOcrResult> => {
   if (!env.openaiApiKey) {
-    throw new AppError("OpenAI API key not configured for OCR", HTTP_STATUS.INTERNAL_SERVER_ERROR, "OCR_NOT_CONFIGURED");
+    throw new AppError("Prescription OCR is not configured", 503, "OCR_NOT_CONFIGURED");
   }
   const model = env.aiModel || "gpt-4o";
   const res = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -70,20 +70,13 @@ List all lab tests mentioned (CBC, LFT, KFT, HbA1c, Lipid Profile, Thyroid, etc.
   });
   if (!res.ok) {
     const err = await res.text();
-    throw new AppError(`Vision API failed: ${err.slice(0, 200)}`, HTTP_STATUS.INTERNAL_SERVER_ERROR, "OCR_VISION_FAILED");
+    logger.warn({ status: res.status, err: err.slice(0, 200) }, "OCR vision provider error");
+    throw new AppError("OCR provider request failed", 502, "OCR_PROVIDER_FAILED");
   }
   const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
   const content = json.choices?.[0]?.message?.content ?? "";
   return parseJsonFromLlm(content);
 };
-
-const mockOcr = (): PrescriptionOcrResult => ({
-  patientName: "Demo Patient",
-  age: 42,
-  gender: "MALE",
-  doctorName: "Dr. Sharma",
-  detectedTests: ["Complete Blood Count", "HbA1c", "Lipid Profile"]
-});
 
 const matchTests = (
   tenantId: string,
@@ -136,19 +129,21 @@ export const ocrService = {
     tenantId: string,
     input: { base64: string; mimeType?: string }
   ): Promise<PrescriptionOcrMatch> {
-    const mimeType = input.mimeType?.startsWith("image/") ? input.mimeType : "image/jpeg";
-    let extracted: PrescriptionOcrResult;
+    const mimeType = ["image/jpeg", "image/png", "image/webp", "image/gif"].includes(input.mimeType ?? "")
+      ? (input.mimeType as string)
+      : "image/jpeg";
+    // Never fabricate prescription data: no provider or provider failure is an explicit error.
+    if (!env.openaiApiKey || !env.aiEnabled) {
+      throw new AppError("Prescription OCR is not configured", 503, "OCR_NOT_CONFIGURED");
+    }
 
+    let extracted: PrescriptionOcrResult;
     try {
-      if (env.openaiApiKey && env.aiEnabled) {
-        extracted = await callOpenAiVision(input.base64, mimeType);
-      } else {
-        logger.info("OCR using mock fallback — set OPENAI_API_KEY for GPT-4o vision");
-        extracted = mockOcr();
-      }
+      extracted = await callOpenAiVision(input.base64, mimeType);
     } catch (err) {
-      logger.warn({ err }, "OCR vision failed, using mock fallback");
-      extracted = mockOcr();
+      if (err instanceof AppError) throw err;
+      logger.warn({ err }, "OCR vision call failed");
+      throw new AppError("OCR provider request failed", 502, "OCR_PROVIDER_FAILED");
     }
 
     const catalog = await ordersService.listCatalog(tenantId);

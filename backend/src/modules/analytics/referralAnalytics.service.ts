@@ -2,6 +2,8 @@ import { db } from "../../database/postgres";
 import { env } from "../../config/env";
 import { AppError } from "../../common/errors/AppError";
 import { HTTP_STATUS } from "../../common/constants/httpStatus";
+import { ensureBillingSchema } from "../billing/billingSchema";
+import { ORDER_NET_REVENUE_MINOR, REVENUE_ORDER_FILTER } from "./lisAnalytics.service";
 
 export type ReferralDoctorRow = {
   referredDoctor: string;
@@ -21,8 +23,11 @@ export const referralAnalyticsService = {
       throw new AppError("Database not configured", HTTP_STATUS.INTERNAL_SERVER_ERROR, "DB_NOT_CONFIGURED");
     }
 
+    await ensureBillingSchema();
+
     const params: unknown[] = [tenantId];
-    let where = `o.tenant_id = $1 AND o.referred_doctor IS NOT NULL AND TRIM(o.referred_doctor) <> ''`;
+    let where = `o.tenant_id = $1 AND o.referred_doctor IS NOT NULL AND TRIM(o.referred_doctor) <> ''
+      AND ${REVENUE_ORDER_FILTER}`;
     if (opts.from) {
       params.push(opts.from);
       where += ` AND o.created_at >= $${params.length}::timestamptz`;
@@ -42,7 +47,7 @@ export const referralAnalyticsService = {
          to_char(date_trunc('month', o.created_at), 'YYYY-MM') AS month,
          COUNT(*)::int AS order_count,
          COUNT(DISTINCT o.patient_id)::int AS patient_count,
-         COALESCE(SUM(o.net_amount_minor), 0)::bigint AS net_revenue_minor
+         COALESCE(SUM(${ORDER_NET_REVENUE_MINOR}), 0)::bigint AS net_revenue_minor
        FROM order_bookings o
        WHERE ${where}
        GROUP BY o.referred_doctor, date_trunc('month', o.created_at)

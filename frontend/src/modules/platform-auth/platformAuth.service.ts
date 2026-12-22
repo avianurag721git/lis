@@ -28,16 +28,13 @@ let platformRefreshInFlight: Promise<string> | null = null;
 const refreshPlatformTokenOnce = (): Promise<string> => {
   if (!platformRefreshInFlight) {
     platformRefreshInFlight = (async () => {
-      const memoryRefresh = tokenService.getRefreshToken();
-      const response = await axios.post<{ accessToken: string; refreshToken?: string }>(
+      // The refresh token lives only in the HttpOnly platform cookie.
+      const response = await axios.post<{ accessToken: string }>(
         `${env.apiUrl}/platform-auth/refresh`,
-        memoryRefresh ? { refreshToken: memoryRefresh } : {},
+        {},
         { withCredentials: true }
       );
-      tokenService.setTokens({
-        accessToken: response.data.accessToken,
-        ...(response.data.refreshToken ? { refreshToken: response.data.refreshToken } : {})
-      });
+      tokenService.setAccessToken(response.data.accessToken);
       return response.data.accessToken;
     })().finally(() => {
       platformRefreshInFlight = null;

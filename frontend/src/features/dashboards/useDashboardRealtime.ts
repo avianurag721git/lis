@@ -1,7 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { io, Socket } from "socket.io-client";
-import { env } from "../../utils/env";
+import { connectRealtime, requestedRealtimeTenant } from "../../services/realtime";
 import { useTenant } from "../../modules/tenant/tenant.context";
 import { lisDashboardApi } from "./dashboard.service";
 
@@ -14,8 +13,7 @@ export const useDashboardRealtime = (queryKeyNames: string[]): void => {
   useEffect(() => {
     if (!tenantId) return;
     const keys = keySig.split("|").filter(Boolean);
-    const socket: Socket = io(env.apiUrl, { transports: ["websocket", "polling"] });
-    socket.emit("join-tenant", tenantId);
+    const socket = connectRealtime((s) => s.emit("join-tenant", requestedRealtimeTenant()));
     socket.on("dashboard:stats-update", () => {
       for (const k of keys) {
         void qc.invalidateQueries({ queryKey: [k] });

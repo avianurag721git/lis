@@ -15,7 +15,6 @@ import { OrderPipelineTracker } from "../../components/OrderPipelineTracker";
 import { ButtonSpinner } from "../../components/ButtonSpinner";
 import { DiscountInput } from "../../components/DiscountInput";
 import { Modal } from "../../components/Modal";
-import { NumberField } from "../../components/NumberField";
 import { PatientAgeFields } from "../../components/PatientAgeFields";
 import { ReferralDoctorSelect } from "./ReferralDoctorSelect";
 import { type ReferralDoctor, SELF_DOCTOR_CODE } from "./referralDoctors.service";
@@ -27,6 +26,8 @@ import { PrescriptionOcrCapture } from "./PrescriptionOcrCapture";
 import { PrescriptionOcrMatch } from "./ocr.service";
 import { useTenant } from "../../modules/tenant/tenant.context";
 import { defaultFinance } from "../../modules/tenant/tenant.types";
+import { useAuth } from "../../modules/auth/auth.context";
+import { maxDiscountPercentForRole } from "../../modules/auth/permissions";
 
 const money = (minor: number): string =>
   new Intl.NumberFormat(undefined, { style: "currency", currency: "INR" }).format(minor / 100);
@@ -89,7 +90,10 @@ export const OrderBookingForm = (): JSX.Element => {
   const [ocrDoctorName, setOcrDoctorName] = useState("");
   const [discountType, setDiscountType] = useState<DiscountType>("amount");
   const [discountValue, setDiscountValue] = useState(0);
-  const [taxRate, setTaxRate] = useState(tenantDefaultGst);
+  // GST is applied server-side from lab finance settings; shown here for the estimate only.
+  const taxRate = tenantDefaultGst;
+  const { user, hasPermission } = useAuth();
+  const maxDiscountPct = hasPermission("DISCOUNT_APPROVE_HIGH") ? 100 : maxDiscountPercentForRole(user?.role ?? "STAFF");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -105,10 +109,6 @@ export const OrderBookingForm = (): JSX.Element => {
   const lastFocusedQueryRef = useRef("");
   const newNameInputRef = useRef<HTMLInputElement>(null);
   const [patientMatchesDismissed, setPatientMatchesDismissed] = useState(false);
-
-  useEffect(() => {
-    setTaxRate(tenantDefaultGst);
-  }, [tenantDefaultGst]);
 
   useEffect(() => {
     if (urlPatientId) {
@@ -264,7 +264,9 @@ export const OrderBookingForm = (): JSX.Element => {
   }, [packages, catalogQ]);
 
   const subtotal = cart.reduce((s, c) => s + c.priceMinor, 0);
-  const discountMinor = computeDiscountMinor(subtotal, discountType, discountValue);
+  // B2B orders are wallet-debited at wholesale price; the server rejects discounts on them.
+  const discountMinor =
+    collectionType === "B2B_FRANCHISEE" ? 0 : computeDiscountMinor(subtotal, discountType, discountValue);
   const taxable = Math.max(0, subtotal - discountMinor);
   const tax = Math.round((taxable * taxRate) / 100);
   const net = taxable + tax;
@@ -338,7 +340,6 @@ export const OrderBookingForm = (): JSX.Element => {
         referredDoctor: referralDoctor?.name ?? null,
         referralDoctorId: referralDoctor?.id ?? null,
         discountMinor,
-        taxRatePercent: taxRate,
         items: cart.map((c) =>
           c.itemType === "TEST"
             ? { itemType: "TEST" as const, testId: c.testId, quantity: 1 }
@@ -383,10 +384,10 @@ export const OrderBookingForm = (): JSX.Element => {
       setOcrDoctorName("");
       setDiscountType("amount");
       setDiscountValue(0);
-      setTaxRate(tenantDefaultGst);
       setCatalogQ("");
-    } catch {
-      setError("Booking failed. Check patient + at least one test/package.");
+    } catch (err) {
+      const serverMessage = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setError(serverMessage ?? "Booking failed. Check patient + at least one test/package.");
     } finally {
       setBusy(false);
     }
@@ -680,27 +681,19 @@ export const OrderBookingForm = (): JSX.Element => {
               </div>
 
               <div className="order-pricing-fields">
-                <DiscountInput
-                  subtotalMinor={subtotal}
-                  type={discountType}
-                  value={discountValue}
-                  onTypeChange={setDiscountType}
-                  onValueChange={setDiscountValue}
-                />
-                <label className="form-label order-pricing-tax">
-                  Tax rate
-                  <div className="order-pricing-tax__wrap">
-                    <NumberField
-                      className="form-control"
-                      min={0}
-                      max={40}
-                      value={taxRate}
-                      onValueChange={setTaxRate}
-                      aria-label="Tax rate percent"
-                    />
-                    <span className="order-pricing-tax__suffix">%</span>
-                  </div>
-                </label>
+                {collectionType !== "B2B_FRANCHISEE" ? (
+                  <DiscountInput
+                    subtotalMinor={subtotal}
+                    type={discountType}
+                    value={discountValue}
+                    onTypeChange={setDiscountType}
+                    onValueChange={setDiscountValue}
+                    maxPercent={maxDiscountPct}
+                  />
+                ) : null}
+                <p className="form-label order-pricing-tax">
+                  Tax rate: {taxRate}% <span className="text-muted">(from lab finance settings)</span>
+                </p>
               </div>
 
               <div className="order-booking-actions">

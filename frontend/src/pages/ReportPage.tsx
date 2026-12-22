@@ -12,10 +12,6 @@ type GroupedTemplate = Array<{
 }>;
 
 export const ReportPage = (): JSX.Element => {
-  const [patientId, setPatientId] = useState<string>("PAT-001");
-  const [patientName, setPatientName] = useState<string>("Rahul Sharma");
-  const [patientPhone, setPatientPhone] = useState<string>("+919999999999");
-  const [pathologistName, setPathologistName] = useState<string>("Dr. Meera Gupta");
   const [patientGender, setPatientGender] = useState<PatientGender>("MALE");
   const [patientAgeYears, setPatientAgeYears] = useState<number>(30);
 
@@ -24,8 +20,6 @@ export const ReportPage = (): JSX.Element => {
   const [parameterValues, setParameterValues] = useState<Record<string, string>>({});
   const [evaluations, setEvaluations] = useState<Record<string, { abnormal: boolean; referenceRange: string | null }>>({});
 
-  const [reportId, setReportId] = useState<string>("");
-  const [status, setStatus] = useState<string>("PENDING");
   const [message, setMessage] = useState<string>("");
   const [busy, setBusy] = useState(false);
 
@@ -76,7 +70,7 @@ export const ReportPage = (): JSX.Element => {
     }));
   }, [template]);
 
-  const generate = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+  const evaluate = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     setMessage("");
     setBusy(true);
@@ -108,56 +102,28 @@ export const ReportPage = (): JSX.Element => {
         nextEval[ev.parameterId] = { abnormal: ev.abnormal, referenceRange: ev.referenceRange };
       }
       setEvaluations(nextEval);
-
-      const data = await reportApi.generate({
-        patientId,
-        patientName,
-        patientPhone,
-        pathologistName,
-        patientGender,
-        patientAgeYears,
-        templateType: template.templateType,
-        parameterResults
-      });
-      setReportId(data.reportId);
-      const current = await reportApi.getStatus(data.reportId);
-      setStatus(current.status);
-      setMessage("Report generated and notification triggered.");
+      const abnormalCount = evalResp.evaluations.filter((ev) => ev.abnormal).length;
+      setMessage(`Values checked: ${abnormalCount} abnormal.`);
     } catch {
-      setMessage("Report generation failed.");
+      setMessage("Evaluation failed.");
     } finally {
       setBusy(false);
     }
-  };
-
-  const refreshStatus = async (): Promise<void> => {
-    if (!reportId) return;
-    const current = await reportApi.getStatus(reportId);
-    setStatus(current.status);
   };
 
   return (
     <section className="page-shell">
       <div className="page-head">
         <h1 className="page-title">Lab reports</h1>
-        <p className="page-subtitle">Fill patient details, enter values, and generate a PDF report with auto-highlighted abnormal results.</p>
+        <p className="page-subtitle">
+          Check values against the active template&apos;s age/gender reference ranges. Signed PDF reports are issued
+          automatically once a pathologist verifies an order.
+        </p>
       </div>
 
       <div className="card">
-        <h2 className="card-title">New report</h2>
-        <form className="form-grid" onSubmit={generate}>
-          <label className="form-label">
-            Patient ID
-            <input value={patientId} onChange={(e) => setPatientId(e.target.value)} required />
-          </label>
-          <label className="form-label">
-            Patient name
-            <input value={patientName} onChange={(e) => setPatientName(e.target.value)} required />
-          </label>
-          <label className="form-label">
-            Patient WhatsApp
-            <input value={patientPhone} onChange={(e) => setPatientPhone(e.target.value)} required />
-          </label>
+        <h2 className="card-title">Reference range check</h2>
+        <form className="form-grid" onSubmit={evaluate}>
           <label className="form-label">
             Gender
             <select value={patientGender} onChange={(e) => setPatientGender(e.target.value as PatientGender)} required>
@@ -176,11 +142,6 @@ export const ReportPage = (): JSX.Element => {
               required
             />
           </label>
-          <label className="form-label">
-            Pathologist
-            <input value={pathologistName} onChange={(e) => setPathologistName(e.target.value)} required />
-          </label>
-
           {template ? (
             <div className="card card-highlight" style={{ gridColumn: "1 / -1" }}>
               <h3 className="card-title">Test parameters</h3>
@@ -253,35 +214,11 @@ export const ReportPage = (): JSX.Element => {
 
           <div className="form-actions">
             <button type="submit" className="btn btn-primary" disabled={busy || !template}>
-              {busy ? "Generating…" : "Generate PDF report"}
+              {busy ? "Checking…" : "Check values"}
             </button>
           </div>
         </form>
       </div>
-
-      {reportId ? (
-        <div className="card">
-          <h2 className="card-title">Report status</h2>
-          <dl className="kv-grid">
-            <dt>Report ID</dt>
-            <dd className="mono">{reportId}</dd>
-            <dt>Status</dt>
-            <dd>
-              <span className={`badge badge-tx badge-tx--${status.toLowerCase()}`}>{status}</span>
-            </dd>
-          </dl>
-          <div className="form-actions">
-            <button type="button" className="btn btn-secondary" onClick={() => void refreshStatus()}>
-              Refresh status
-            </button>
-            {status === "READY" ? (
-              <a className="btn btn-primary" href={reportApi.getDownloadUrl(reportId)} target="_blank" rel="noreferrer">
-                Download PDF
-              </a>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
 
       {message ? <p className={message.includes("failed") ? "banner banner-error" : "banner banner-success"}>{message}</p> : null}
     </section>

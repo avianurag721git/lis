@@ -4,7 +4,7 @@ import { env } from "../../config/env";
 import { AppError } from "../../common/errors/AppError";
 import { HTTP_STATUS } from "../../common/constants/httpStatus";
 import { logger } from "../../common/logger/logger";
-import { registerUser } from "../auth/auth.service";
+import { createUserAccount } from "../auth/auth.service";
 import { saasTenantRepository } from "../saas/saasTenant.repository";
 import { subscriptionRepository } from "../saas/subscription.repository";
 import {
@@ -17,7 +17,6 @@ import {
 } from "../saas/saas.types";
 import { tenantRepository } from "../tenant/tenant.repository";
 import { tenantService } from "../tenant/tenant.service";
-import { runQaDatabaseSeed } from "../../database/qaSeed";
 import { seedQaCatalog } from "../../database/qaCatalog.seed";
 
 export type SaasOverview = {
@@ -46,7 +45,7 @@ export type TenantAdminRow = {
   mrrUsd: number;
   enabledModules: string[];
   featureFlags: Record<string, boolean>;
-  createdAt: string;
+  createdAt: string | null;
 };
 
 export type GlobalUserRow = {
@@ -138,7 +137,7 @@ const countActiveUsers = async (tenantId: string): Promise<number> => {
     const r = await db.query(`SELECT active_users FROM tenant_usage_metrics WHERE tenant_id = $1`, [tenantId]);
     if (r.rows[0]) return (r.rows[0].active_users as number) ?? 0;
     const samples = await db.query(
-      `SELECT COUNT(DISTINCT created_by_user_id)::int AS c FROM audit_logs WHERE tenant_id = $1 AND created_at > NOW() - INTERVAL '30 days'`,
+      `SELECT COUNT(DISTINCT user_id)::int AS c FROM audit_logs WHERE tenant_id = $1 AND created_at > NOW() - INTERVAL '30 days'`,
       [tenantId]
     );
     return Math.max(1, (samples.rows[0]?.c as number) ?? 1);
@@ -247,7 +246,7 @@ export const saasAdminService = {
           mrrUsd: planPrice(t.plan),
           enabledModules: t.settings.enabledModules,
           featureFlags: t.featureFlags,
-          createdAt: new Date().toISOString()
+          createdAt: t.createdAt ?? null
         };
       })
     );
@@ -431,14 +430,13 @@ export const saasAdminService = {
         );
       }
 
-      if (input.seedClinicalCatalog !== false) {
-        void seedQaCatalog(id).catch((err) => {
-          logger.warn({ err, tenantId: id }, "Background seed catalog skipped");
-        });
+      // Demo/QA catalog data is never seeded into a real tenant by default. Opt in explicitly.
+      if (input.seedClinicalCatalog === true) {
+        await seedQaCatalog(id);
       }
 
       if (input.adminEmail && input.adminPassword) {
-        await registerUser({
+        await createUserAccount({
           tenantId: id,
           name: input.adminName || `${input.name} Admin`,
           email: input.adminEmail,
@@ -447,7 +445,14 @@ export const saasAdminService = {
         });
       }
     } catch (err) {
-      logger.warn({ err, tenantId: id }, "Tenant provisioning error");
+      // Provisioning failures must surface. A "201 Created" for a lab with no admin is worse
+      // than an error the platform admin can see and retry.
+      logger.error({ err, tenantId: id }, "Tenant provisioning failed");
+      throw new AppError(
+        "Tenant provisioning failed; no changes were kept",
+        HTTP_STATUS.INTERNAL_SERVER_ERROR,
+        "TENANT_PROVISION_FAILED"
+      );
     }
 
     return tenant;
@@ -488,11 +493,19 @@ export const saasAdminService = {
             [tenantId]
           ),
           db.query(
-            `SELECT COALESCE(SUM(total_amount_minor), 0)::numeric / 100 as total_invoiced,
-                    COALESCE(SUM(paid_amount_minor), 0)::numeric / 100 as total_collected,
-                    COALESCE(SUM(due_amount_minor), 0)::numeric / 100 as total_pending,
+            // Lab billing lives in cashier_invoices; cancelled bills are excluded and refunds netted out.
+            `SELECT COALESCE(SUM(i.net_amount_minor), 0)::numeric / 100 as total_invoiced,
+                    (COALESCE(SUM(i.paid_amount_minor), 0) - COALESCE(SUM(r.refunded_minor), 0))::numeric / 100 as total_collected,
+                    COALESCE(SUM(i.due_amount_minor), 0)::numeric / 100 as total_pending,
                     COUNT(*)::int as count
-             FROM invoices WHERE tenant_id = $1`,
+             FROM cashier_invoices i
+             JOIN order_bookings o ON o.id = i.order_id AND o.tenant_id = i.tenant_id
+             LEFT JOIN (
+               SELECT invoice_id, SUM(amount_minor) AS refunded_minor
+               FROM cashier_refunds WHERE tenant_id = $1 AND status = 'COMPLETED'
+               GROUP BY invoice_id
+             ) r ON r.invoice_id = i.id
+             WHERE i.tenant_id = $1 AND i.status <> 'CANCELLED' AND o.status <> 'CANCELLED'`,
             [tenantId]
           ),
           db.query(`SELECT COUNT(*)::int as c FROM tests WHERE tenant_id = $1`, [tenantId])
@@ -571,7 +584,7 @@ export const saasAdminService = {
         branding: tenant.branding,
         finance: tenant.configuration.finance,
         totalTestsConfigured,
-        createdAt: new Date().toISOString()
+        createdAt: tenant.createdAt ?? null
       },
       subscription,
       users,
@@ -595,15 +608,21 @@ export const saasAdminService = {
       throw new AppError("Tenant not found", HTTP_STATUS.NOT_FOUND, "TENANT_NOT_FOUND");
     }
 
-    const auth = await registerUser({
+    const maxUsers = tenant.configuration.settings?.maxUsers;
+    if (typeof maxUsers === "number" && env.databaseUrl) {
+      const countRes = await db.query(`SELECT COUNT(*)::int AS c FROM auth_users WHERE tenant_id = $1`, [tenantId]);
+      if ((countRes.rows[0]?.c ?? 0) >= maxUsers) {
+        throw new AppError("Tenant has reached its user limit", HTTP_STATUS.CONFLICT, "USER_LIMIT_REACHED");
+      }
+    }
+
+    return createUserAccount({
       tenantId,
       name: input.name,
       email: input.email,
       password: input.password,
-      role: input.role as any
+      role: input.role as Parameters<typeof createUserAccount>[0]["role"]
     });
-
-    return auth.user;
   },
 
   async updateTenant(
@@ -680,7 +699,7 @@ export const saasAdminService = {
       }
     });
 
-    const auth = await registerUser({
+    const adminUser = await createUserAccount({
       tenantId: tenant.id,
       name: input.adminName,
       email: input.adminEmail,
@@ -688,10 +707,8 @@ export const saasAdminService = {
       role: "LAB_MANAGER"
     });
 
-    void runQaDatabaseSeed(tenant.id, auth.user.id).catch((err) => {
-      logger.warn({ err, tenantId: tenant.id }, "Onboarding seed skipped");
-    });
-
+    // The new lab manager signs in through their own login. No tokens are issued to the platform
+    // admin, and no demo data is seeded into a real tenant.
     return {
       tenant: {
         id: tenant.id,
@@ -699,9 +716,7 @@ export const saasAdminService = {
         subdomain: tenant.subdomain,
         loginUrl: `https://${subdomain}.${env.saasRootDomain}/login`
       },
-      user: auth.user,
-      accessToken: auth.accessToken,
-      refreshToken: auth.refreshToken
+      user: adminUser
     };
   }
 };

@@ -11,6 +11,7 @@ import {
 } from "../../common/crypto/phiEncryption";
 import { AgeUnit, ageResolveErrorCode, coerceIsoDate, resolvePatientAge } from "../../common/age/patientAge";
 import { NationalIdType, Patient, PatientGender, UpsertPatientInput } from "./patients.types";
+import { allocateCounter, isUniqueViolation, maxNumericSuffix } from "../billing/sequence";
 
 const ensurePg = (): void => {
   if (!env.databaseUrl) {
@@ -103,11 +104,21 @@ const mapRow = (
 };
 
 const nextUhid = async (tenantId: string): Promise<string> => {
-  const result = await db.query(`SELECT COUNT(*)::int AS c FROM patients WHERE tenant_id = $1`, [tenantId]);
-  const count = (result.rows[0]?.c as number | undefined) ?? 0;
-  const seq = String(count + 1).padStart(6, "0");
-  return `UHID-${seq}`;
+  const value = await allocateCounter(db, tenantId, "UHID", "ALL", async () => {
+    const [byUhid, byCode] = await Promise.all([
+      maxNumericSuffix(db, "patients", "uhid", tenantId, "UHID-"),
+      db.query(
+        `SELECT COALESCE(MAX(substring(patient_code FROM '(\\d+)$')::bigint), 0) AS hw
+         FROM patients WHERE tenant_id = $1 AND patient_code ~ '^UHID-\\d+$'`,
+        [tenantId]
+      )
+    ]);
+    return Math.max(byUhid, Number(byCode.rows[0]?.hw ?? 0));
+  });
+  return `UHID-${String(value).padStart(6, "0")}`;
 };
+
+const MAX_UHID_ATTEMPTS = 5;
 
 const selectCols = `id, patient_code, COALESCE(uhid, patient_code) AS uhid, name, phone, gender,
   date_of_birth, age_value, age_unit, age_days, age_years,
@@ -195,7 +206,6 @@ export const patientsRepository = {
     }
 
     const id = randomUUID();
-    const uhid = requestedUhid || (await nextUhid(tenantId));
     const gender = input.gender ?? null;
     const age = resolveAgeOrThrow({
       dateOfBirth: input.dateOfBirth ?? null,
@@ -207,30 +217,38 @@ export const patientsRepository = {
     const nationalEnc = nationalPlain ? aesGcmEncrypt(nationalPlain) : null;
     const nationalHash = nationalPlain ? hashIdentifier(nationalPlain) : null;
     const nationalType = nationalPlain ? (input.nationalIdType ?? "OTHER") : null;
+    const name = input.name.trim();
 
-    const result = await db.query(
-      `INSERT INTO patients
-       (id, tenant_id, patient_code, uhid, name, phone, gender, date_of_birth, age_value, age_unit, age_days, age_years, national_id_encrypted, national_id_hash, national_id_type)
-       VALUES ($1,$2,$3,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-       RETURNING ${selectCols}`,
-      [
-        id,
-        tenantId,
-        uhid,
-        input.name.trim(),
-        mobile,
-        gender,
-        age.dateOfBirth,
-        age.ageValue,
-        age.ageUnit,
-        age.ageDays,
-        age.ageYears,
-        nationalEnc,
-        nationalHash,
-        nationalType
-      ]
-    );
-    return { patient: mapRow(result.rows[0]), created: true };
+    for (let attempt = 1; ; attempt += 1) {
+      const uhid = requestedUhid || (await nextUhid(tenantId));
+      try {
+        const result = await db.query(
+          `INSERT INTO patients
+           (id, tenant_id, patient_code, uhid, name, phone, gender, date_of_birth, age_value, age_unit, age_days, age_years, national_id_encrypted, national_id_hash, national_id_type)
+           VALUES ($1,$2,$3,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+           RETURNING ${selectCols}`,
+          [
+            id,
+            tenantId,
+            uhid,
+            name,
+            mobile,
+            gender,
+            age.dateOfBirth,
+            age.ageValue,
+            age.ageUnit,
+            age.ageDays,
+            age.ageYears,
+            nationalEnc,
+            nationalHash,
+            nationalType
+          ]
+        );
+        return { patient: mapRow(result.rows[0]), created: true };
+      } catch (err) {
+        if (requestedUhid || !isUniqueViolation(err) || attempt >= MAX_UHID_ATTEMPTS) throw err;
+      }
+    }
   },
 
   async create(

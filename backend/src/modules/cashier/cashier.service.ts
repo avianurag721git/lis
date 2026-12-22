@@ -4,9 +4,15 @@ import { env } from "../../config/env";
 import { AppError } from "../../common/errors/AppError";
 import { HTTP_STATUS } from "../../common/constants/httpStatus";
 import { maxDiscountPercentForRole, UserRole } from "../auth/auth.types";
+import { hasPermission, type Permission } from "../auth/permissions";
 import { tenantService } from "../tenant/tenant.service";
+import { resolveTenantDefaultGst } from "../tenant/tenantFinance";
+import { ensureBillingSchema } from "../billing/billingSchema";
+import { isUniqueViolation, nextDailyNumber } from "../billing/sequence";
+import { attachTestsToOrderTubes } from "../orders/sampleTubes.util";
 import {
   AdjustOrderItemsInput,
+  BillingActorOptions,
   CashierInvoice,
   CashierPayment,
   CollectPaymentInput,
@@ -40,6 +46,7 @@ const mapInvoice = (r: any): CashierInvoice => ({
   taxRatePercent: Number(r.tax_rate_percent),
   netAmountMinor: Number(r.net_amount_minor),
   paidAmountMinor: Number(r.paid_amount_minor),
+  refundedAmountMinor: Number(r.refunded_amount_minor ?? 0),
   dueAmountMinor: Number(r.due_amount_minor),
   status: r.status,
   discountAuthorizedBy: r.discount_authorized_by,
@@ -101,53 +108,56 @@ const resolveTaxRatePercent = (value: unknown, fallback = 18): number => {
   return n;
 };
 
-const resolveTaxRateForTenant = async (
-  tenantId: string,
-  value: unknown
-): Promise<number> => {
-  if (value !== null && value !== undefined && value !== "") {
-    const n = Number(value);
-    if (Number.isFinite(n) && n >= 0) return n;
-  }
-  const { resolveTenantDefaultGst } = await import("../tenant/tenantFinance.js");
+export const canApproveHighValue = (role: UserRole, permissions?: Permission[]): boolean =>
+  hasPermission({ role, ...(permissions ? { customPermissions: permissions } : {}) }, "DISCOUNT_APPROVE_HIGH");
+
+/**
+ * GST comes from tenant finance settings only. An order may additionally be tax-exempt (0%),
+ * which only an approver can set; the client never supplies a rate.
+ */
+const resolveOrderTaxRate = async (tenantId: string, currentRate: unknown, taxExempt: boolean | undefined): Promise<number> => {
+  if (taxExempt === true) return 0;
+  if (taxExempt === undefined && Number(currentRate) === 0 && currentRate !== null && currentRate !== "") return 0;
   return resolveTenantDefaultGst(tenantId);
 };
 
-const clampDiscountMinor = (role: UserRole, discountMinor: number, subtotalMinor: number): number => {
-  if (subtotalMinor <= 0) return 0;
-  const maxPct = maxDiscountPercentForRole(role);
-  const maxDisc = Math.round((subtotalMinor * maxPct) / 100);
-  return Math.min(Math.max(0, discountMinor), subtotalMinor, maxDisc);
-};
+type DiscountMode =
+  /** Caller supplied a new absolute discount; `enforceRoleCap` applies the caller's role limit. */
+  | { kind: "explicit"; discountMinor: number; enforceRoleCap: boolean }
+  /** Keep the previously approved discount ratio. Never re-capped to whoever triggered the recalculation. */
+  | { kind: "retain"; previousDiscountMinor: number; previousSubtotalMinor: number };
+
+type ExcessPaymentPolicy = { userId: string; canRefund: boolean } | null;
 
 const recalcOrderTotals = async (
+  client: DbClient,
   tenantId: string,
   orderId: string,
-  discountMinor: number,
   taxRatePercent: number,
   role: UserRole,
-  userId: string,
-  client: DbClient = db,
-  policy: "strict" | "clamp" | "retain-percent" = "strict",
-  previousSubtotalMinor?: number
+  mode: DiscountMode,
+  excessPolicy: ExcessPaymentPolicy
 ): Promise<void> => {
   const items = await client.query(
     `SELECT COALESCE(SUM(price_minor), 0)::bigint AS subtotal FROM order_items WHERE tenant_id = $1 AND order_id = $2`,
     [tenantId, orderId]
   );
   const subtotalMinor = Number(items.rows[0]?.subtotal ?? 0);
-  const maxPct = maxDiscountPercentForRole(role);
   let disc: number;
-  if (policy === "retain-percent") {
-    const priorSub = previousSubtotalMinor ?? subtotalMinor;
-    const pct = priorSub > 0 ? discountMinor / priorSub : 0;
-    const cappedPct = Math.min(Math.max(0, pct), maxPct / 100);
-    disc = Math.round(subtotalMinor * cappedPct);
-  } else if (policy === "clamp") {
-    disc = clampDiscountMinor(role, discountMinor, subtotalMinor);
+  if (mode.kind === "explicit") {
+    if (!Number.isInteger(mode.discountMinor) || mode.discountMinor < 0) {
+      throw new AppError("discountMinor must be a non-negative integer", HTTP_STATUS.BAD_REQUEST, "INVALID_DISCOUNT");
+    }
+    if (mode.discountMinor > subtotalMinor) {
+      throw new AppError("Discount cannot exceed the bill subtotal", HTTP_STATUS.BAD_REQUEST, "DISCOUNT_EXCEEDS_SUBTOTAL");
+    }
+    if (mode.enforceRoleCap) {
+      assertDiscountAllowed(role, mode.discountMinor, subtotalMinor);
+    }
+    disc = mode.discountMinor;
   } else {
-    disc = Math.min(Math.max(0, discountMinor), subtotalMinor);
-    assertDiscountAllowed(role, disc, subtotalMinor);
+    const ratio = mode.previousSubtotalMinor > 0 ? mode.previousDiscountMinor / mode.previousSubtotalMinor : 0;
+    disc = Math.min(subtotalMinor, Math.round(subtotalMinor * Math.min(1, Math.max(0, ratio))));
   }
   const taxable = Math.max(0, subtotalMinor - disc);
   const taxMinor = Math.round((taxable * taxRatePercent) / 100);
@@ -173,14 +183,59 @@ const recalcOrderTotals = async (
          igst_minor = 0,
          tax_rate_percent = $9,
          net_amount_minor = $10,
-         due_amount_minor = GREATEST(0, $10 - paid_amount_minor),
+         due_amount_minor = GREATEST(0, $10 - (paid_amount_minor - refunded_amount_minor)),
          updated_at = NOW()
      WHERE tenant_id = $1
        AND order_id = $2
        AND status IN ('UNPAID', 'PARTIALLY_PAID', 'PENDING_APPROVAL')`,
     [tenantId, orderId, subtotalMinor, disc, discountPercent, taxable, half, taxMinor - half, taxRatePercent, net]
   );
-  void userId;
+
+  if (!excessPolicy) return;
+  const inv = (
+    await client.query(
+      `SELECT id, status, paid_amount_minor, refunded_amount_minor, net_amount_minor
+       FROM cashier_invoices
+       WHERE tenant_id = $1 AND order_id = $2 AND status <> 'CANCELLED'
+       FOR UPDATE`,
+      [tenantId, orderId]
+    )
+  ).rows[0];
+  if (!inv) return;
+
+  let refunded = Number(inv.refunded_amount_minor ?? 0);
+  const paid = Number(inv.paid_amount_minor);
+  const excess = paid - refunded - Number(inv.net_amount_minor);
+  if (excess > 0) {
+    if (!excessPolicy.canRefund) {
+      throw new AppError(
+        `This change would leave ₹${(excess / 100).toFixed(2)} collected above the new bill total. A manager must make this change so the refund is recorded.`,
+        HTTP_STATUS.CONFLICT,
+        "REFUND_APPROVAL_REQUIRED"
+      );
+    }
+    await client.query(
+      `INSERT INTO cashier_refunds (id, tenant_id, invoice_id, order_id, amount_minor, reason, status, created_by_user_id)
+       VALUES ($1,$2,$3,$4,$5,$6,'PENDING',$7)`,
+      [randomUUID(), tenantId, inv.id, orderId, excess, "Bill reduced after payment", excessPolicy.userId]
+    );
+    refunded += excess;
+    await client.query(
+      `UPDATE cashier_invoices SET refunded_amount_minor = $2, due_amount_minor = 0, updated_at = NOW() WHERE id = $1`,
+      [inv.id, refunded]
+    );
+  }
+
+  if (inv.status !== "PENDING_APPROVAL") {
+    const netPaid = paid - refunded;
+    const status = netPaid <= 0 ? "UNPAID" : netPaid >= Number(inv.net_amount_minor) ? "PAID" : "PARTIALLY_PAID";
+    await client.query(`UPDATE cashier_invoices SET status = $2, updated_at = NOW() WHERE id = $1`, [inv.id, status]);
+    await client.query(
+      `UPDATE order_bookings SET payment_status = $3, updated_at = NOW()
+       WHERE tenant_id = $1 AND id = $2 AND payment_status <> 'WALLET_SETTLED'`,
+      [tenantId, orderId, status]
+    );
+  }
 };
 
 const loadBill = async (tenantId: string, orderId: string, client: DbClient = db): Promise<OrderBill> => {
@@ -240,6 +295,7 @@ const loadBill = async (tenantId: string, orderId: string, client: DbClient = db
     referralCommissionPercentage: Number(o.rd_commission ?? 0),
     collectionType: o.collection_type,
     franchiseeId: o.franchisee_id,
+    orderStatus: String(o.status ?? ""),
     paymentStatus: o.payment_status ?? "UNPAID",
     subtotalMinor: Number(o.subtotal_minor),
     discountMinor: Number(o.discount_minor),
@@ -259,11 +315,11 @@ const expectedNetMinor = (bill: OrderBill): number => {
   return taxable + Math.round((taxable * (bill.taxRatePercent || 0)) / 100);
 };
 
-const reconcileUnpaidBill = async (
-  tenantId: string,
-  bill: OrderBill,
-  role: UserRole
-): Promise<OrderBill> => {
+/**
+ * Repairs stored totals that drifted from the line items. Viewer-independent: the stored
+ * (already approved) discount ratio is kept as-is and never re-capped to the viewer's role.
+ */
+const reconcileUnpaidBill = async (tenantId: string, bill: OrderBill): Promise<OrderBill> => {
   if (bill.paymentStatus === "PAID" || bill.paymentStatus === "WALLET_SETTLED") {
     return bill;
   }
@@ -273,15 +329,17 @@ const reconcileUnpaidBill = async (
     return bill;
   }
   await recalcOrderTotals(
+    db,
     tenantId,
     bill.orderId,
-    bill.discountMinor,
     resolveTaxRatePercent(bill.taxRatePercent),
-    role,
-    "reconcile",
-    db,
-    "retain-percent",
-    bill.subtotalMinor > 0 ? bill.subtotalMinor : itemSum
+    "LAB_MANAGER",
+    {
+      kind: "retain",
+      previousDiscountMinor: bill.discountMinor,
+      previousSubtotalMinor: bill.subtotalMinor > 0 ? bill.subtotalMinor : itemSum
+    },
+    null
   );
   return loadBill(tenantId, bill.orderId);
 };
@@ -309,14 +367,16 @@ const renderTaxInvoicePdf = async (
 };
 
 export const cashierService = {
-  async listUnpaidOrders(tenantId: string, role: UserRole): Promise<OrderBill[]> {
+  async listUnpaidOrders(tenantId: string): Promise<OrderBill[]> {
     ensurePg();
+    await ensureBillingSchema();
     const result = await db.query(
       `SELECT o.id
        FROM order_bookings o
        WHERE o.tenant_id = $1
          AND COALESCE(o.payment_status, 'UNPAID') IN ('UNPAID', 'PARTIALLY_PAID')
          AND o.collection_type <> 'B2B_FRANCHISEE'
+         AND o.status <> 'CANCELLED'
        ORDER BY o.created_at DESC
        LIMIT 50`,
       [tenantId]
@@ -324,34 +384,45 @@ export const cashierService = {
     const out: OrderBill[] = [];
     for (const row of result.rows) {
       const bill = await loadBill(tenantId, row.id);
-      out.push(await reconcileUnpaidBill(tenantId, bill, role));
+      out.push(await reconcileUnpaidBill(tenantId, bill));
     }
     return out;
   },
 
-  async getBill(tenantId: string, orderId: string, role: UserRole = "LAB_MANAGER"): Promise<OrderBill> {
+  async getBill(tenantId: string, orderId: string): Promise<OrderBill> {
     ensurePg();
+    await ensureBillingSchema();
     const bill = await loadBill(tenantId, orderId);
-    return reconcileUnpaidBill(tenantId, bill, role);
+    return reconcileUnpaidBill(tenantId, bill);
   },
 
   async adjustItems(
     tenantId: string,
     userId: string,
     role: UserRole,
-    input: AdjustOrderItemsInput
+    input: AdjustOrderItemsInput,
+    opts: BillingActorOptions = {}
   ): Promise<OrderBill> {
     ensurePg();
+    await ensureBillingSchema();
+    const canApprove = canApproveHighValue(role, opts.permissions);
     return db.transaction(async (client) => {
       const existing = await client.query(
-        `SELECT * FROM order_bookings WHERE tenant_id = $1 AND id = $2 LIMIT 1`,
+        `SELECT * FROM order_bookings WHERE tenant_id = $1 AND id = $2 LIMIT 1 FOR UPDATE`,
         [tenantId, input.orderId]
       );
       if (!existing.rows[0]) {
         throw new AppError("Order not found", HTTP_STATUS.NOT_FOUND, "ORDER_NOT_FOUND");
       }
+      if (existing.rows[0].status === "CANCELLED") {
+        throw new AppError("Order is cancelled", HTTP_STATUS.CONFLICT, "ORDER_CANCELLED");
+      }
       if (existing.rows[0].payment_status === "PAID" || existing.rows[0].payment_status === "WALLET_SETTLED") {
         throw new AppError("Cannot modify a fully paid order", HTTP_STATUS.CONFLICT, "ORDER_PAID");
+      }
+      const currentlyExempt = Number(existing.rows[0].tax_rate_percent) === 0;
+      if (input.taxExempt === true && !currentlyExempt && !canApprove) {
+        throw new AppError("Only a manager can mark a bill tax exempt", HTTP_STATUS.FORBIDDEN, "TAX_EXEMPT_NOT_AUTHORIZED");
       }
 
       if ((input.removeItemIds ?? []).length > 0) {
@@ -364,12 +435,7 @@ export const cashierService = {
             [tenantId, input.orderId]
           );
           if (progressed.rows[0]) {
-            const canOverride =
-              role === "SUPER_ADMIN" ||
-              role === "LAB_MANAGER" ||
-              role === "MANAGER" ||
-              role === "TENANT_ADMIN";
-            if (!canOverride) {
+            if (!canApprove) {
               throw new AppError(
                 "Cannot remove tests after sample collection has started. Payment is separate — you can still collect money, but phlebotomy/lab has already begun. Ask a lab manager to cancel a test if needed.",
                 HTTP_STATUS.CONFLICT,
@@ -392,6 +458,7 @@ export const cashierService = {
         }
       }
 
+      const addedItems: Array<{ orderItemId: string; testId?: string | null; packageId?: string | null }> = [];
       for (const item of input.addItems ?? []) {
         const qty = item.quantity && item.quantity > 0 ? item.quantity : 1;
         if (item.itemType === "TEST") {
@@ -403,11 +470,16 @@ export const cashierService = {
             ])
           ).rows[0];
           if (!t) throw new AppError("Test not found", HTTP_STATUS.NOT_FOUND, "TEST_NOT_FOUND");
+          if (!(Number(t.price_minor) > 0)) {
+            throw new AppError(`Test "${t.name}" has no price configured`, HTTP_STATUS.CONFLICT, "TEST_PRICE_NOT_SET");
+          }
+          const orderItemId = randomUUID();
           await client.query(
             `INSERT INTO order_items (id, tenant_id, order_id, item_type, test_id, package_id, name, price_minor, quantity)
              VALUES ($1,$2,$3,'TEST',$4,NULL,$5,$6,$7)`,
-            [randomUUID(), tenantId, input.orderId, t.id, t.name, Number(t.price_minor) * qty, qty]
+            [orderItemId, tenantId, input.orderId, t.id, t.name, Number(t.price_minor) * qty, qty]
           );
+          addedItems.push({ orderItemId, testId: t.id });
         } else {
           if (!item.packageId) throw new AppError("packageId required", HTTP_STATUS.BAD_REQUEST, "PACKAGE_ID_REQUIRED");
           const p = (
@@ -417,13 +489,19 @@ export const cashierService = {
             ])
           ).rows[0];
           if (!p) throw new AppError("Package not found", HTTP_STATUS.NOT_FOUND, "PACKAGE_NOT_FOUND");
+          if (!(Number(p.price_minor) > 0)) {
+            throw new AppError(`Package "${p.name}" has no price configured`, HTTP_STATUS.CONFLICT, "PACKAGE_PRICE_NOT_SET");
+          }
+          const orderItemId = randomUUID();
           await client.query(
             `INSERT INTO order_items (id, tenant_id, order_id, item_type, test_id, package_id, name, price_minor, quantity)
              VALUES ($1,$2,$3,'PACKAGE',NULL,$4,$5,$6,$7)`,
-            [randomUUID(), tenantId, input.orderId, p.id, p.name, Number(p.price_minor) * qty, qty]
+            [orderItemId, tenantId, input.orderId, p.id, p.name, Number(p.price_minor) * qty, qty]
           );
+          addedItems.push({ orderItemId, packageId: p.id });
         }
       }
+      await attachTestsToOrderTubes(client, tenantId, input.orderId, addedItems);
 
       if (input.referredDoctor !== undefined || input.referralDoctorId !== undefined) {
         let referredName = input.referredDoctor;
@@ -450,23 +528,35 @@ export const cashierService = {
         );
       }
 
-      const taxRate = await resolveTaxRateForTenant(
-        tenantId,
-        input.taxRatePercent ?? existing.rows[0].tax_rate_percent
-      );
+      const taxRate = await resolveOrderTaxRate(tenantId, existing.rows[0].tax_rate_percent, input.taxExempt);
       const previousSubtotal = Number(existing.rows[0].subtotal_minor);
       const previousDiscount = Number(existing.rows[0].discount_minor);
-      await recalcOrderTotals(
-        tenantId,
-        input.orderId,
-        previousDiscount,
-        taxRate,
-        role,
+
+      let mode: DiscountMode;
+      if (input.discountMinor !== undefined) {
+        const items = await client.query(
+          `SELECT COALESCE(SUM(price_minor), 0)::bigint AS subtotal FROM order_items WHERE tenant_id = $1 AND order_id = $2`,
+          [tenantId, input.orderId]
+        );
+        const newSubtotal = Number(items.rows[0]?.subtotal ?? 0);
+        // Re-sending a discount that is no larger (absolute and %) than the one already on the order
+        // keeps a previously approved discount intact without re-checking the caller's role limit.
+        const previousPct = previousSubtotal > 0 ? previousDiscount / previousSubtotal : 0;
+        const newPct = newSubtotal > 0 ? input.discountMinor / newSubtotal : 0;
+        const withinApproved = input.discountMinor <= previousDiscount && newPct <= previousPct + 0.00001;
+        mode = {
+          kind: "explicit",
+          discountMinor: input.discountMinor,
+          enforceRoleCap: !opts.discountApproved && !withinApproved && !canApprove
+        };
+      } else {
+        mode = { kind: "retain", previousDiscountMinor: previousDiscount, previousSubtotalMinor: previousSubtotal };
+      }
+
+      await recalcOrderTotals(client, tenantId, input.orderId, taxRate, role, mode, {
         userId,
-        client,
-        "retain-percent",
-        previousSubtotal
-      );
+        canRefund: canApprove
+      });
       return loadBill(tenantId, input.orderId, client);
     });
   },
@@ -479,11 +569,14 @@ export const cashierService = {
     opts?: { patientGstin?: string | null; interstate?: boolean }
   ): Promise<{ bill: OrderBill; invoice: CashierInvoice }> {
     ensurePg();
+    await ensureBillingSchema();
     const bill = await loadBill(tenantId, orderId);
+    if (bill.orderStatus === "CANCELLED") {
+      throw new AppError("Order is cancelled", HTTP_STATUS.CONFLICT, "ORDER_CANCELLED");
+    }
     if (bill.items.length === 0) {
       throw new AppError("Order has no items", HTTP_STATUS.BAD_REQUEST, "NO_ITEMS");
     }
-    assertDiscountAllowed(role, bill.discountMinor, bill.subtotalMinor);
 
     const existing = (
       await db.query(`SELECT * FROM cashier_invoices WHERE tenant_id = $1 AND order_id = $2 LIMIT 1`, [
@@ -500,8 +593,8 @@ export const cashierService = {
         const half = Math.floor(taxTotal / 2);
         const interstate = Boolean(opts?.interstate) || Number(existing.igst_minor) > 0;
         const net = taxable + taxTotal;
-        const paid = Number(existing.paid_amount_minor);
-        const due = Math.max(0, net - paid);
+        const netPaid = Number(existing.paid_amount_minor) - Number(existing.refunded_amount_minor ?? 0);
+        const due = Math.max(0, net - netPaid);
         const discountPercent =
           bill.subtotalMinor > 0 ? Math.round((bill.discountMinor / bill.subtotalMinor) * 10000) / 100 : 0;
         await db.query(
@@ -551,45 +644,53 @@ export const cashierService = {
     const igst = interstate ? taxTotal : 0;
     const discountPercent =
       bill.subtotalMinor > 0 ? Math.round((bill.discountMinor / bill.subtotalMinor) * 10000) / 100 : 0;
-
-    const count = (
-      await db.query(`SELECT COUNT(*)::int AS c FROM cashier_invoices WHERE tenant_id = $1`, [tenantId])
-    ).rows[0]?.c as number;
-    const day = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-    const invoiceNumber = `INV-${day}-${String((count ?? 0) + 1).padStart(4, "0")}`;
     const id = randomUUID();
     const net = taxable + taxTotal;
 
-    await db.query(
-      `INSERT INTO cashier_invoices (
-         id, tenant_id, order_id, invoice_number, patient_id, patient_name, patient_gstin,
-         subtotal_minor, discount_minor, discount_percent, taxable_minor,
-         cgst_minor, sgst_minor, igst_minor, tax_rate_percent, net_amount_minor,
-         paid_amount_minor, due_amount_minor, status, discount_authorized_by, discount_authorizer_role,
-         created_by_user_id
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,0,$16,'UNPAID',$17,$18,$19)`,
-      [
-        id,
-        tenantId,
-        orderId,
-        invoiceNumber,
-        bill.patientId,
-        bill.patientName,
-        opts?.patientGstin ?? null,
-        bill.subtotalMinor,
-        bill.discountMinor,
-        discountPercent,
-        taxable,
-        cgst,
-        sgst,
-        igst,
-        taxRate,
-        net,
-        userId,
-        role,
-        userId
-      ]
-    );
+    for (let attempt = 1; ; attempt += 1) {
+      const invoiceNumber = await nextDailyNumber(tenantId, "INV");
+      try {
+        const inserted = await db.query(
+          `INSERT INTO cashier_invoices (
+             id, tenant_id, order_id, invoice_number, patient_id, patient_name, patient_gstin,
+             subtotal_minor, discount_minor, discount_percent, taxable_minor,
+             cgst_minor, sgst_minor, igst_minor, tax_rate_percent, net_amount_minor,
+             paid_amount_minor, due_amount_minor, status, discount_authorized_by, discount_authorizer_role,
+             created_by_user_id
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,0,$16,'UNPAID',$17,$18,$19)
+           ON CONFLICT (tenant_id, order_id) DO NOTHING
+           RETURNING id`,
+          [
+            id,
+            tenantId,
+            orderId,
+            invoiceNumber,
+            bill.patientId,
+            bill.patientName,
+            opts?.patientGstin ?? null,
+            bill.subtotalMinor,
+            bill.discountMinor,
+            discountPercent,
+            taxable,
+            cgst,
+            sgst,
+            igst,
+            taxRate,
+            net,
+            userId,
+            role,
+            userId
+          ]
+        );
+        if (!inserted.rows[0]) {
+          // A concurrent request created this order's invoice first; return that one.
+          return this.createTaxInvoice(tenantId, userId, role, orderId, opts);
+        }
+        break;
+      } catch (err) {
+        if (!isUniqueViolation(err) || attempt >= 5) throw err;
+      }
+    }
 
     await db.query(`UPDATE order_bookings SET invoice_id = $3, updated_at = NOW() WHERE tenant_id = $1 AND id = $2`, [
       tenantId,
@@ -608,96 +709,193 @@ export const cashierService = {
     return { bill: freshBill, invoice };
   },
 
+  /**
+   * Records a counter payment. Runs in one transaction with the invoice row locked, adds the amount in
+   * SQL (no read-modify-write), and honours an optional Idempotency-Key so client retries never double-charge.
+   */
   async collectPayment(
     tenantId: string,
     userId: string,
     role: UserRole,
-    input: CollectPaymentInput
-  ): Promise<{ bill: OrderBill; payment: CashierPayment; invoice: CashierInvoice }> {
+    input: CollectPaymentInput,
+    opts: { idempotencyKey?: string | null } = {}
+  ): Promise<{ bill: OrderBill; payment: CashierPayment; invoice: CashierInvoice; replayed?: boolean }> {
     ensurePg();
-    if (input.amountMinor <= 0) {
-      throw new AppError("amountMinor must be positive", HTTP_STATUS.BAD_REQUEST, "AMOUNT_REQUIRED");
+    await ensureBillingSchema();
+    if (!Number.isInteger(input.amountMinor) || input.amountMinor <= 0) {
+      throw new AppError("amountMinor must be a positive integer", HTTP_STATUS.BAD_REQUEST, "AMOUNT_REQUIRED");
     }
     if (input.method === "TPA" && !input.tpaInsurer?.trim()) {
       throw new AppError("TPA insurer required", HTTP_STATUS.BAD_REQUEST, "TPA_INSURER_REQUIRED");
     }
+    const idempotencyKey = opts.idempotencyKey?.trim() || null;
 
-    let invRow = (
-      await db.query(`SELECT * FROM cashier_invoices WHERE tenant_id = $1 AND order_id = $2 LIMIT 1`, [
+    const replay = async (): Promise<{
+      bill: OrderBill;
+      payment: CashierPayment;
+      invoice: CashierInvoice;
+      replayed: true;
+    } | null> => {
+      if (!idempotencyKey) return null;
+      const prior = (
+        await db.query(`SELECT * FROM cashier_payments WHERE tenant_id = $1 AND idempotency_key = $2 LIMIT 1`, [
+          tenantId,
+          idempotencyKey
+        ])
+      ).rows[0];
+      if (!prior) return null;
+      if (prior.order_id !== input.orderId) {
+        throw new AppError("Idempotency-Key was already used for another order", HTTP_STATUS.CONFLICT, "IDEMPOTENCY_KEY_REUSED");
+      }
+      const invoice = mapInvoice((await db.query(`SELECT * FROM cashier_invoices WHERE id = $1`, [prior.invoice_id])).rows[0]);
+      return { bill: await loadBill(tenantId, input.orderId), payment: mapPayment(prior), invoice, replayed: true };
+    };
+
+    const replayed = await replay();
+    if (replayed) return replayed;
+
+    const hasInvoice = (
+      await db.query(`SELECT id FROM cashier_invoices WHERE tenant_id = $1 AND order_id = $2 LIMIT 1`, [
         tenantId,
         input.orderId
       ])
     ).rows[0];
-    if (!invRow) {
-      const created = await this.createTaxInvoice(tenantId, userId, role, input.orderId);
-      invRow = (
-        await db.query(`SELECT * FROM cashier_invoices WHERE id = $1`, [created.invoice.id])
-      ).rows[0];
+    if (!hasInvoice) {
+      await this.createTaxInvoice(tenantId, userId, role, input.orderId);
     }
 
-    if (invRow.status === "PENDING_APPROVAL" || invRow.discount_status === "PENDING_APPROVAL") {
-      throw new AppError(
-        "Discount pending Lab Manager approval — payment blocked",
-        HTTP_STATUS.CONFLICT,
-        "DISCOUNT_PENDING_APPROVAL"
-      );
-    }
+    let settled: { paymentId: string; invoiceId: string };
+    try {
+      settled = await db.transaction(async (client) => {
+        const order = (
+          await client.query(
+            `SELECT status, payment_status, collection_type FROM order_bookings WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+            [tenantId, input.orderId]
+          )
+        ).rows[0];
+        if (!order) throw new AppError("Order not found", HTTP_STATUS.NOT_FOUND, "ORDER_NOT_FOUND");
+        if (order.status === "CANCELLED") {
+          throw new AppError("Order is cancelled", HTTP_STATUS.CONFLICT, "ORDER_CANCELLED");
+        }
+        if (order.payment_status === "WALLET_SETTLED" || order.collection_type === "B2B_FRANCHISEE") {
+          throw new AppError(
+            "B2B orders are settled from the franchisee wallet and cannot take counter payments",
+            HTTP_STATUS.CONFLICT,
+            "WALLET_SETTLED"
+          );
+        }
 
-    const due = Number(invRow.due_amount_minor);
-    if (due <= 0 || invRow.status === "PAID") {
-      throw new AppError("Invoice is already fully paid", HTTP_STATUS.CONFLICT, "ALREADY_PAID");
-    }
-    // Allow 1-paise float/round drift; never accept a real overpay.
-    let amountMinor = input.amountMinor;
-    if (amountMinor > due) {
-      if (amountMinor <= due + 1) {
-        amountMinor = due;
-      } else {
-        throw new AppError("Payment exceeds due amount", HTTP_STATUS.BAD_REQUEST, "OVERPAY");
+        const inv = (
+          await client.query(`SELECT * FROM cashier_invoices WHERE tenant_id = $1 AND order_id = $2 FOR UPDATE`, [
+            tenantId,
+            input.orderId
+          ])
+        ).rows[0];
+        if (!inv) throw new AppError("Invoice not found", HTTP_STATUS.NOT_FOUND, "INVOICE_NOT_FOUND");
+
+        if (idempotencyKey) {
+          const dup = (
+            await client.query(`SELECT id FROM cashier_payments WHERE tenant_id = $1 AND idempotency_key = $2`, [
+              tenantId,
+              idempotencyKey
+            ])
+          ).rows[0];
+          if (dup) return { paymentId: String(dup.id), invoiceId: String(inv.id) };
+        }
+
+        if (inv.status === "CANCELLED") {
+          throw new AppError("Invoice is cancelled", HTTP_STATUS.CONFLICT, "INVOICE_CANCELLED");
+        }
+        if (inv.status === "PENDING_APPROVAL" || inv.discount_status === "PENDING_APPROVAL") {
+          throw new AppError(
+            "Discount pending Lab Manager approval — payment blocked",
+            HTTP_STATUS.CONFLICT,
+            "DISCOUNT_PENDING_APPROVAL"
+          );
+        }
+
+        const netPaid = Number(inv.paid_amount_minor) - Number(inv.refunded_amount_minor ?? 0);
+        const due = Number(inv.net_amount_minor) - netPaid;
+        if (due <= 0 || inv.status === "PAID") {
+          throw new AppError("Invoice is already fully paid", HTTP_STATUS.CONFLICT, "ALREADY_PAID");
+        }
+        // Allow 1-paise rounding drift; never accept a real overpay.
+        let amountMinor = input.amountMinor;
+        if (amountMinor > due) {
+          if (amountMinor <= due + 1) {
+            amountMinor = due;
+          } else {
+            throw new AppError("Payment exceeds due amount", HTTP_STATUS.BAD_REQUEST, "OVERPAY");
+          }
+        }
+
+        const paymentId = randomUUID();
+        await client.query(
+          `INSERT INTO cashier_payments
+           (id, tenant_id, invoice_id, order_id, amount_minor, method, tpa_insurer, tpa_claim_id, transaction_reference,
+            status, collected_by_user_id, idempotency_key)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'SUCCESS',$10,$11)`,
+          [
+            paymentId,
+            tenantId,
+            inv.id,
+            input.orderId,
+            amountMinor,
+            input.method,
+            input.tpaInsurer ?? null,
+            input.tpaClaimId ?? null,
+            input.transactionReference ?? null,
+            userId,
+            idempotencyKey
+          ]
+        );
+
+        const updated = (
+          await client.query(
+            `UPDATE cashier_invoices
+             SET paid_amount_minor = paid_amount_minor + $2,
+                 due_amount_minor = GREATEST(0, net_amount_minor - (paid_amount_minor + $2 - refunded_amount_minor)),
+                 status = CASE
+                   WHEN net_amount_minor - (paid_amount_minor + $2 - refunded_amount_minor) <= 0 THEN 'PAID'
+                   ELSE 'PARTIALLY_PAID'
+                 END,
+                 updated_at = NOW()
+             WHERE id = $1
+             RETURNING status`,
+            [inv.id, amountMinor]
+          )
+        ).rows[0];
+        const status = String(updated?.status ?? "PARTIALLY_PAID");
+        await client.query(
+          `UPDATE order_bookings SET payment_status = $3, updated_at = NOW() WHERE tenant_id = $1 AND id = $2`,
+          [tenantId, input.orderId, status]
+        );
+        if (status === "PAID") {
+          await client.query(
+            `UPDATE queue_tokens SET payment_status = 'PAID' WHERE tenant_id = $1 AND order_id = $2`,
+            [tenantId, input.orderId]
+          );
+        }
+        return { paymentId, invoiceId: String(inv.id) };
+      });
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        const raced = await replay();
+        if (raced) return raced;
       }
+      throw err;
     }
-
-    const paymentId = randomUUID();
-    await db.query(
-      `INSERT INTO cashier_payments
-       (id, tenant_id, invoice_id, order_id, amount_minor, method, tpa_insurer, tpa_claim_id, transaction_reference, status, collected_by_user_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'SUCCESS',$10)`,
-      [
-        paymentId,
-        tenantId,
-        invRow.id,
-        input.orderId,
-        amountMinor,
-        input.method,
-        input.tpaInsurer ?? null,
-        input.tpaClaimId ?? null,
-        input.transactionReference ?? null,
-        userId
-      ]
-    );
-
-    const paid = Number(invRow.paid_amount_minor) + amountMinor;
-    const newDue = Number(invRow.net_amount_minor) - paid;
-    const status = newDue <= 0 ? "PAID" : paid > 0 ? "PARTIALLY_PAID" : "UNPAID";
-    await db.query(
-      `UPDATE cashier_invoices
-       SET paid_amount_minor = $2, due_amount_minor = $3, status = $4, updated_at = NOW()
-       WHERE id = $1`,
-      [invRow.id, paid, Math.max(0, newDue), status]
-    );
-    await db.query(
-      `UPDATE order_bookings SET payment_status = $3, updated_at = NOW() WHERE tenant_id = $1 AND id = $2`,
-      [tenantId, input.orderId, status]
-    );
 
     const payment = mapPayment(
-      (await db.query(`SELECT * FROM cashier_payments WHERE id = $1`, [paymentId])).rows[0]
+      (await db.query(`SELECT * FROM cashier_payments WHERE id = $1`, [settled.paymentId])).rows[0]
     );
-    const invoice = mapInvoice((await db.query(`SELECT * FROM cashier_invoices WHERE id = $1`, [invRow.id])).rows[0]);
+    const invoice = mapInvoice(
+      (await db.query(`SELECT * FROM cashier_invoices WHERE id = $1`, [settled.invoiceId])).rows[0]
+    );
     const paidBill = await loadBill(tenantId, input.orderId);
     const filePath = await renderTaxInvoicePdf(tenantId, paidBill, invoice);
     await db.query(`UPDATE cashier_invoices SET file_path = $2, updated_at = NOW() WHERE id = $1`, [
-      invRow.id,
+      settled.invoiceId,
       filePath
     ]);
     return { bill: paidBill, payment, invoice: { ...invoice, filePath } };

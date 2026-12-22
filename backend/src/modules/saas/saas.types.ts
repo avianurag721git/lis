@@ -96,6 +96,8 @@ export type SaasTenantRow = {
   configuration: TenantConfiguration;
   branding: TenantBranding;
   settings: TenantSettings;
+  /** ISO timestamp from saas_tenants.created_at; null when not loaded from the database. */
+  createdAt?: string | null;
 };
 
 export type SaasRequestContext = {

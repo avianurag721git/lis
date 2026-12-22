@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { safeImageUrlSchema } from "../../common/security/imageUrl.schema";
 
 export const pendingQuerySchema = z.object({
   query: z.object({
@@ -26,10 +27,8 @@ export const saveDraftSchema = z.object({
 
 export const batchVerifySchema = z.object({
   body: z.object({
-    labResultIds: z.array(z.string().uuid()).min(1),
-    digitalSignatureUrl: z.string().min(1).max(2000).optional().nullable(),
-    medicalLicenseNumber: z.string().min(2).max(80).optional().nullable(),
-    pathologistName: z.string().min(2).max(120).optional().nullable()
+    // Signer identity always comes from the stored pathologist profile, never the request.
+    labResultIds: z.array(z.string().uuid()).min(1).max(500)
   })
 });
 
@@ -44,6 +43,6 @@ export const pathologistProfileSchema = z.object({
   body: z.object({
     fullName: z.string().trim().min(2).max(120),
     medicalLicenseNumber: z.string().trim().min(2).max(80),
-    digitalSignatureUrl: z.string().min(1).max(2000).optional().nullable()
+    digitalSignatureUrl: z.union([z.literal(""), safeImageUrlSchema]).optional().nullable()
   })
 });

@@ -14,6 +14,12 @@ const ensurePg = (): void => {
   }
 };
 
+/** Public tracking links are shareable; expose only the first name. */
+const maskPatientName = (name: string | null | undefined): string => {
+  const first = (name ?? "").trim().split(/\s+/)[0] ?? "";
+  return first || "Patient";
+};
+
 const mapTrip = (r: Record<string, unknown>): HomeCollectionTrip => ({
   id: r.id as string,
   tenantId: r.tenant_id as string,
@@ -73,19 +79,37 @@ export const logisticsService = {
     return trip;
   },
 
+  async getActiveTrip(
+    tenantId: string,
+    tripId: string,
+    phlebotomistUserId?: string
+  ): Promise<HomeCollectionTrip | null> {
+    ensurePg();
+    const result = await db.query(
+      `SELECT * FROM home_collection_trips
+       WHERE tenant_id = $1 AND id = $2 AND status = 'ACTIVE'
+         AND ($3::text IS NULL OR phlebotomist_user_id = $3)`,
+      [tenantId, tripId, phlebotomistUserId ?? null]
+    );
+    return result.rows[0] ? mapTrip(result.rows[0]) : null;
+  },
+
+  /** `phlebotomistUserId`, when given, restricts the update to a trip assigned to that user. */
   async updateLocation(
     tenantId: string,
     tripId: string,
     latitude: number,
-    longitude: number
+    longitude: number,
+    phlebotomistUserId?: string
   ): Promise<{ trip: HomeCollectionTrip; etaMinutes: number | null; distanceKm: number | null }> {
     ensurePg();
     const result = await db.query(
       `UPDATE home_collection_trips
        SET last_lat = $3, last_lng = $4, last_location_at = NOW()
        WHERE tenant_id = $1 AND id = $2 AND status = 'ACTIVE'
+         AND ($5::text IS NULL OR phlebotomist_user_id = $5)
        RETURNING *`,
-      [tenantId, tripId, latitude, longitude]
+      [tenantId, tripId, latitude, longitude, phlebotomistUserId ?? null]
     );
     if (!result.rows[0]) {
       throw new AppError("Active trip not found", HTTP_STATUS.NOT_FOUND, "TRIP_NOT_FOUND");
@@ -102,14 +126,15 @@ export const logisticsService = {
     return { trip, etaMinutes, distanceKm };
   },
 
-  async completeTrip(tenantId: string, tripId: string): Promise<HomeCollectionTrip> {
+  async completeTrip(tenantId: string, tripId: string, phlebotomistUserId?: string): Promise<HomeCollectionTrip> {
     ensurePg();
     const result = await db.query(
       `UPDATE home_collection_trips
        SET status = 'COMPLETED', completed_at = NOW()
        WHERE tenant_id = $1 AND id = $2 AND status = 'ACTIVE'
+         AND ($3::text IS NULL OR phlebotomist_user_id = $3)
        RETURNING *`,
-      [tenantId, tripId]
+      [tenantId, tripId, phlebotomistUserId ?? null]
     );
     if (!result.rows[0]) {
       throw new AppError("Active trip not found", HTTP_STATUS.NOT_FOUND, "TRIP_NOT_FOUND");
@@ -163,7 +188,7 @@ export const logisticsService = {
       return {
         bookingId,
         orderNumber: orderOnly.rows[0].order_number as string,
-        patientName: orderOnly.rows[0].patient_name as string,
+        patientName: maskPatientName(orderOnly.rows[0].patient_name as string),
         status: "ACTIVE",
         phlebotomistLat: null,
         phlebotomistLng: null,
@@ -188,7 +213,7 @@ export const logisticsService = {
     return {
       bookingId,
       orderNumber: row.order_number as string,
-      patientName: row.patient_name as string,
+      patientName: maskPatientName(row.patient_name as string),
       status: trip.status,
       phlebotomistLat: trip.lastLat,
       phlebotomistLng: trip.lastLng,

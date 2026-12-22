@@ -1,4 +1,6 @@
+import type { Socket } from "socket.io-client";
 import { httpClient } from "../../services/http";
+import { connectRealtime as connectSharedRealtime, requestedRealtimeTenant } from "../../services/realtime";
 
 export type DeltaCheck = {
   previousValue: number;
@@ -60,6 +62,13 @@ export type PathologistProfile = {
 
 type ApiOk<T> = { success: true; data: T };
 
+/** `preliminary: true` = not every test on the order is verified yet; nothing was sent to the patient. */
+export type GeneratedReport = { orderId: string; reportUrl: string; verifyUrl: string; preliminary?: boolean };
+
+/** Authenticated socket that (re)joins the caller's tenant room on every connect. */
+export const connectRealtime = (): Socket =>
+  connectSharedRealtime((s) => s.emit("join-tenant", requestedRealtimeTenant()));
+
 export const pathologistApi = {
   async queue(): Promise<PathologistQueueItem[]> {
     const { data } = await httpClient.get<ApiOk<{ results: PathologistQueueItem[] }>>("/pathologist/review-queue");
@@ -80,49 +89,66 @@ export const pathologistApi = {
     return data.data.profile;
   },
 
+  /**
+   * The signer (name, licence, signature) is always the logged-in pathologist's saved profile.
+   * Signer fields are accepted for backward compatibility but never sent.
+   */
   async verifySingle(payload: {
     labResultId: string;
+    /** @deprecated ignored — server signs with the stored profile */
     digitalSignatureUrl?: string | null;
+    /** @deprecated ignored — server signs with the stored profile */
     medicalLicenseNumber?: string | null;
+    /** @deprecated ignored — server signs with the stored profile */
     pathologistName?: string | null;
     clinicalImpression?: string | null;
   }): Promise<{
     verified: PathologistQueueItem;
     profile: PathologistProfile;
-    report?: { orderId: string; reportUrl: string; verifyUrl: string };
+    report?: GeneratedReport;
   }> {
     const { data } = await httpClient.post<
       ApiOk<{
         verified: PathologistQueueItem;
         profile: PathologistProfile;
-        report?: { orderId: string; reportUrl: string; verifyUrl: string };
+        report?: GeneratedReport;
       }>
-    >("/pathologist/verify-single", payload);
+    >("/pathologist/verify-single", {
+      labResultId: payload.labResultId,
+      clinicalImpression: payload.clinicalImpression ?? null
+    });
     return data.data;
   },
 
   async batchVerify(payload: {
     labResultIds?: string[];
     orderIds?: string[];
+    /** @deprecated ignored — server signs with the stored profile */
     digitalSignatureUrl?: string | null;
+    /** @deprecated ignored — server signs with the stored profile */
     medicalLicenseNumber?: string | null;
+    /** @deprecated ignored — server signs with the stored profile */
     pathologistName?: string | null;
   }): Promise<{
     verified: PathologistQueueItem[];
     profile: PathologistProfile;
-    reports: Array<{ orderId: string; reportUrl: string; verifyUrl: string }>;
+    reports: GeneratedReport[];
   }> {
     const { data } = await httpClient.post<
       ApiOk<{
         verified: PathologistQueueItem[];
         profile: PathologistProfile;
-        reports: Array<{ orderId: string; reportUrl: string; verifyUrl: string }>;
+        reports: GeneratedReport[];
       }>
-    >("/pathologist/verify-batch", payload);
+    >("/pathologist/verify-batch", {
+      ...(payload.labResultIds ? { labResultIds: payload.labResultIds } : {}),
+      ...(payload.orderIds ? { orderIds: payload.orderIds } : {})
+    });
     return data.data;
   },
 
-  async rejectRerun(payload: { labResultId: string; note: string }): Promise<PathologistQueueItem> {
+  /** `recollect: true` rejects the sample(s) so a fresh sample must be collected and received. */
+  async rejectRerun(payload: { labResultId: string; note: string; recollect?: boolean }): Promise<PathologistQueueItem> {
     const { data } = await httpClient.post<ApiOk<{ result: PathologistQueueItem }>>(
       "/pathologist/reject-rerun",
       payload

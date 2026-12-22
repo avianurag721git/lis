@@ -67,7 +67,26 @@ export const tenantContext = (req: Request, _res: Response, next: NextFunction):
           ? ((req.body as { tenantId: string }).tenantId.trim() || undefined)
           : undefined;
 
-      if (headerTenant) {
+      // Authenticated requests: the verified token's tenant is authoritative. Client-supplied
+      // header/body/host values can never move a lab user into another tenant (e.g. to get
+      // around a suspension or reach another lab's data).
+      const authHeader = req.headers.authorization;
+      let verified: JwtPayload | null = null;
+      if (authHeader?.startsWith("Bearer ")) {
+        try {
+          verified = jwt.verify(authHeader.slice("Bearer ".length), env.jwtAccessSecret, {
+            issuer: "lis-api",
+            audience: "lis-web"
+          }) as JwtPayload;
+        } catch {
+          verified = null; // invalid token: auth middleware will reject it
+        }
+      }
+
+      if (verified) {
+        const isPlatformSuperAdmin = verified.role === "SUPER_ADMIN" && verified.tenantId === "platform";
+        tenantId = isPlatformSuperAdmin && headerTenant ? headerTenant : verified.tenantId;
+      } else if (headerTenant) {
         tenantId = headerTenant;
       } else if (bodyTenant) {
         tenantId = bodyTenant;
@@ -77,19 +96,6 @@ export const tenantContext = (req: Request, _res: Response, next: NextFunction):
         if (fromHost) {
           tenantId = fromHost;
           logger.debug({ host, tenantId }, "tenant resolved from host");
-        }
-      }
-
-      if (!tenantId) {
-        const authHeader = req.headers.authorization;
-        if (authHeader?.startsWith("Bearer ")) {
-          const token = authHeader.slice("Bearer ".length);
-          try {
-            const payload = jwt.verify(token, env.jwtAccessSecret) as JwtPayload;
-            tenantId = payload.tenantId;
-          } catch {
-            /* token invalid — handled by auth middleware */
-          }
         }
       }
 

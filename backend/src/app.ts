@@ -39,7 +39,7 @@ import { hl7AstmRouter } from "./modules/hl7-astm";
 import { verifyOrderReport } from "./modules/pdf-engine/nablReports.controller";
 import { validate } from "./common/middleware/validate.middleware";
 import { z } from "zod";
-import { whatsappRouter } from "./modules/whatsapp/whatsapp.routes";
+import { whatsappRouter, whatsappWebhookRouter } from "./modules/whatsapp/whatsapp.routes";
 import { logisticsRouter, logisticsPublicRouter } from "./modules/logistics/logistics.routes";
 import { ocrRouter } from "./modules/ocr/ocr.routes";
 import { kioskPublicRouter, kioskRouter } from "./modules/kiosk/kiosk.routes";
@@ -82,7 +82,16 @@ app.use(
 app.use(cookieParser());
 app.use("/payments", paymentWebhookRouter);
 app.use("/api/b2b/wallet", b2bWalletWebhookRouter);
-app.use(express.json({ limit: "3mb" }));
+// Signed webhooks need the untouched request bytes, so they are mounted before the JSON parser.
+app.use("/api/whatsapp", whatsappWebhookRouter);
+app.use(
+  express.json({
+    limit: "3mb",
+    verify: (req, _res, buf) => {
+      (req as typeof req & { rawBody?: Buffer }).rawBody = buf;
+    }
+  })
+);
 app.use(
   pinoHttp({
     logger,

@@ -3,12 +3,27 @@ import type { SampleDto } from "../orders/orders.service";
 
 type ApiOk<T> = { success: true; data: T };
 
+export type SampleListItem = SampleDto & {
+  recollectedFromSampleId?: string | null;
+  replacedBySampleId?: string | null;
+};
+
 export const samplesApi = {
-  async list(status?: string): Promise<SampleDto[]> {
-    const { data } = await httpClient.get<ApiOk<{ samples: SampleDto[] }>>("/samples", {
+  async list(status?: string): Promise<SampleListItem[]> {
+    const { data } = await httpClient.get<ApiOk<{ samples: SampleListItem[] }>>("/samples", {
       params: status ? { status } : {}
     });
     return data.data.samples;
+  },
+
+  async recollect(
+    sampleId: string,
+    input: { reason?: string | null } = {}
+  ): Promise<{ sample: SampleDto; previousSample: SampleDto; linkedTestCount: number }> {
+    const { data } = await httpClient.post<
+      ApiOk<{ sample: SampleDto; previousSample: SampleDto; linkedTestCount: number }>
+    >(`/samples/${encodeURIComponent(sampleId)}/recollect`, input);
+    return data.data;
   },
 
   async collect(input: { sampleId?: string; barcode?: string }): Promise<SampleDto> {

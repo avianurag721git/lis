@@ -5,8 +5,12 @@ import { AppError } from "../../common/errors/AppError";
 import { HTTP_STATUS } from "../../common/constants/httpStatus";
 import { patientsRepository } from "../patients/patients.repository";
 import { reportTemplatesRepository } from "../report/reportTemplates.repository";
+import { maxDiscountPercentForRole } from "../auth/permissions";
+import { nextDailyNumber } from "../billing/sequence";
+import { ensureBillingSchema } from "../billing/billingSchema";
 import {
   BookOrderInput,
+  BookingActor,
   OrderBooking,
   OrderItem,
   Sample,
@@ -67,11 +71,42 @@ const mapSample = (r: any): Sample => ({
   updatedAt: new Date(r.updated_at).toISOString()
 });
 
-const nextOrderNumber = async (client: DbClient, tenantId: string): Promise<string> => {
-  const result = await client.query(`SELECT COUNT(*)::int AS c FROM order_bookings WHERE tenant_id = $1`, [tenantId]);
-  const count = (result.rows[0]?.c as number | undefined) ?? 0;
-  const day = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-  return `ORD-${day}-${String(count + 1).padStart(4, "0")}`;
+const nextOrderNumber = (client: DbClient, tenantId: string): Promise<string> =>
+  nextDailyNumber(tenantId, "ORD", client);
+
+/**
+ * Booking-time discount: capped by the caller's role. Larger discounts must go through the
+ * billing desk approval flow (PENDING_APPROVAL), never straight onto the order.
+ */
+const resolveBookingDiscount = (
+  input: BookOrderInput,
+  subtotalMinor: number,
+  actor: BookingActor | undefined
+): number => {
+  const requested = input.discountMinor ?? 0;
+  if (!Number.isInteger(requested) || requested < 0) {
+    throw new AppError("discountMinor must be a non-negative integer", HTTP_STATUS.BAD_REQUEST, "INVALID_DISCOUNT");
+  }
+  if (requested === 0) return 0;
+  if (input.collectionType === "B2B_FRANCHISEE") {
+    throw new AppError("Discounts are not allowed on B2B wholesale orders", HTTP_STATUS.BAD_REQUEST, "B2B_DISCOUNT_NOT_ALLOWED");
+  }
+  if (!actor) {
+    throw new AppError("Discount requires an authenticated approver", HTTP_STATUS.FORBIDDEN, "DISCOUNT_NOT_AUTHORIZED");
+  }
+  if (requested > subtotalMinor) {
+    throw new AppError("Discount cannot exceed the order subtotal", HTTP_STATUS.BAD_REQUEST, "DISCOUNT_EXCEEDS_SUBTOTAL");
+  }
+  const maxPct = maxDiscountPercentForRole(actor.role);
+  const pct = subtotalMinor > 0 ? (requested / subtotalMinor) * 100 : 0;
+  if (pct > maxPct + 0.001) {
+    throw new AppError(
+      `Discount ${pct.toFixed(1)}% exceeds your ${maxPct}% limit. Book without discount and request approval at the billing desk.`,
+      HTTP_STATUS.FORBIDDEN,
+      "DISCOUNT_APPROVAL_REQUIRED"
+    );
+  }
+  return requested;
 };
 
 const makeBarcode = (orderNumber: string, tubeColor: string, seq: number): string => {
@@ -113,12 +148,20 @@ const resolveTubeNeeds = async (client: DbClient, tenantId: string, input: BookO
         throw new AppError("testId required for TEST items", HTTP_STATUS.BAD_REQUEST, "TEST_ID_REQUIRED");
       }
       const result = await client.query(
-        `SELECT id, name, price_minor, sample_type, tube_color FROM tests WHERE tenant_id = $1 AND id = $2 LIMIT 1`,
+        `SELECT id, name, price_minor, COALESCE(sample_type, 'BLOOD') AS sample_type, COALESCE(tube_color, 'PURPLE') AS tube_color
+         FROM tests WHERE tenant_id = $1 AND id = $2 LIMIT 1`,
         [tenantId, item.testId]
       );
       const test = result.rows[0];
       if (!test) {
         throw new AppError(`Test not found: ${item.testId}`, HTTP_STATUS.NOT_FOUND, "TEST_NOT_FOUND");
+      }
+      if (!(Number(test.price_minor) > 0)) {
+        throw new AppError(
+          `Test "${test.name}" has no price configured. Set it in the test catalog first.`,
+          HTTP_STATUS.CONFLICT,
+          "TEST_PRICE_NOT_SET"
+        );
       }
       lines.push({
         itemType: "TEST",
@@ -141,6 +184,13 @@ const resolveTubeNeeds = async (client: DbClient, tenantId: string, input: BookO
       if (!pkg) {
         throw new AppError(`Package not found: ${item.packageId}`, HTTP_STATUS.NOT_FOUND, "PACKAGE_NOT_FOUND");
       }
+      if (!(Number(pkg.price_minor) > 0)) {
+        throw new AppError(
+          `Package "${pkg.name}" has no price configured. Set it in the test catalog first.`,
+          HTTP_STATUS.CONFLICT,
+          "PACKAGE_PRICE_NOT_SET"
+        );
+      }
       lines.push({
         itemType: "PACKAGE",
         testId: null,
@@ -150,9 +200,9 @@ const resolveTubeNeeds = async (client: DbClient, tenantId: string, input: BookO
         quantity: qty
       });
       const testsResult = await client.query(
-        `SELECT t.id, t.sample_type, t.tube_color
+        `SELECT t.id, COALESCE(t.sample_type, 'BLOOD') AS sample_type, COALESCE(t.tube_color, 'PURPLE') AS tube_color
          FROM test_package_items i
-         JOIN tests t ON t.id = i.test_id
+         JOIN tests t ON t.id = i.test_id AND t.tenant_id = i.tenant_id
          WHERE i.tenant_id = $1 AND i.package_id = $2`,
         [tenantId, item.packageId]
       );
@@ -164,7 +214,7 @@ const resolveTubeNeeds = async (client: DbClient, tenantId: string, input: BookO
 };
 
 export const ordersService = {
-  async book(tenantId: string, userId: string, input: BookOrderInput): Promise<{
+  async book(tenantId: string, userId: string, input: BookOrderInput, actor?: BookingActor): Promise<{
     order: OrderBooking;
     items: OrderItem[];
     samples: Sample[];
@@ -218,11 +268,8 @@ export const ordersService = {
       }
 
       const subtotalMinor = lines.reduce((sum, l) => sum + l.priceMinor, 0);
-      const discountMinor = Math.max(0, input.discountMinor ?? 0);
-      const taxRate =
-        input.taxRatePercent !== undefined && input.taxRatePercent !== null
-          ? Number(input.taxRatePercent)
-          : await resolveTenantDefaultGst(tenantId);
+      const discountMinor = resolveBookingDiscount(input, subtotalMinor, actor);
+      const taxRate = await resolveTenantDefaultGst(tenantId);
       const taxable = Math.max(0, subtotalMinor - discountMinor);
       const taxMinor = Math.round((taxable * taxRate) / 100);
       const netAmountMinor = taxable + taxMinor;
@@ -304,6 +351,24 @@ export const ordersService = {
           [sampleId, tenantId, orderId, patientId, barcode, tube.sampleType, tube.tubeColor]
         );
         samples.push(mapSample(inserted.rows[0]));
+        if (tube.testIds.length > 0) {
+          // Tube → test linkage (package tests included) so results only open for tests whose own tube arrived.
+          await client.query(
+            `INSERT INTO sample_tests (id, tenant_id, sample_id, test_id, order_item_id)
+             SELECT gen_random_uuid(), $1, $2, x.test_id,
+                    (SELECT oi.id
+                     FROM order_items oi
+                     LEFT JOIN test_package_items tpi
+                       ON tpi.package_id = oi.package_id AND tpi.tenant_id = oi.tenant_id AND tpi.test_id = x.test_id
+                     WHERE oi.tenant_id = $1 AND oi.order_id = $3
+                       AND (oi.test_id = x.test_id OR tpi.test_id IS NOT NULL)
+                     ORDER BY (oi.test_id = x.test_id) DESC NULLS LAST
+                     LIMIT 1)
+             FROM unnest($4::uuid[]) AS x(test_id)
+             ON CONFLICT (tenant_id, sample_id, test_id) DO NOTHING`,
+            [tenantId, sampleId, orderId, tube.testIds]
+          );
+        }
       }
 
       const orderRow = await client.query(`SELECT * FROM order_bookings WHERE id = $1`, [orderId]);
@@ -335,13 +400,9 @@ export const ordersService = {
     } catch {
       // catalog seed optional if templates already present / schema lag
     }
-    await db.query(
-      `UPDATE tests SET price_minor = 50000, sample_type = COALESCE(sample_type, 'BLOOD'), tube_color = COALESCE(tube_color, 'PURPLE')
-       WHERE tenant_id = $1 AND (price_minor = 0 OR sample_type IS NULL OR tube_color IS NULL)`,
-      [tenantId]
-    );
     const tests = await db.query(
-      `SELECT id, department_id, name, code, price_minor, sample_type, tube_color
+      `SELECT id, department_id, name, code, price_minor,
+              COALESCE(sample_type, 'BLOOD') AS sample_type, COALESCE(tube_color, 'PURPLE') AS tube_color
        FROM tests WHERE tenant_id = $1 ORDER BY name ASC`,
       [tenantId]
     );
@@ -416,6 +477,88 @@ export const ordersService = {
       [tenantId, orderId]
     );
     return result.rows.map(mapSample);
+  },
+
+  /**
+   * Cancel an order and unwind its money: B2B wallet debits are credited back, and any
+   * cash collected on the cashier invoice is recorded as a refund owed to the patient.
+   */
+  async cancel(
+    tenantId: string,
+    userId: string,
+    orderId: string,
+    reason: string
+  ): Promise<{ orderId: string; status: "CANCELLED"; walletRefundMinor: number; cashierRefundMinor: number }> {
+    ensurePg();
+    await ensureBillingSchema();
+    return db.transaction(async (client) => {
+      const order = (
+        await client.query(`SELECT * FROM order_bookings WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [tenantId, orderId])
+      ).rows[0];
+      if (!order) {
+        throw new AppError("Order not found", HTTP_STATUS.NOT_FOUND, "ORDER_NOT_FOUND");
+      }
+      if (order.status === "CANCELLED") {
+        throw new AppError("Order is already cancelled", HTTP_STATUS.CONFLICT, "ORDER_ALREADY_CANCELLED");
+      }
+      if (order.status === "COMPLETED") {
+        throw new AppError("Completed orders cannot be cancelled", HTTP_STATUS.CONFLICT, "ORDER_COMPLETED");
+      }
+
+      let walletRefundMinor = 0;
+      if (order.collection_type === "B2B_FRANCHISEE" && order.franchisee_id) {
+        const { b2bService } = await import("../b2b/b2b.service.js");
+        walletRefundMinor = await b2bService.reverseOrderDebits(
+          client,
+          tenantId,
+          String(order.franchisee_id),
+          orderId,
+          userId,
+          reason
+        );
+      }
+
+      let cashierRefundMinor = 0;
+      const inv = (
+        await client.query(`SELECT * FROM cashier_invoices WHERE tenant_id = $1 AND order_id = $2 FOR UPDATE`, [
+          tenantId,
+          orderId
+        ])
+      ).rows[0];
+      if (inv) {
+        const netPaid = Number(inv.paid_amount_minor) - Number(inv.refunded_amount_minor ?? 0);
+        if (netPaid > 0) {
+          cashierRefundMinor = netPaid;
+          await client.query(
+            `INSERT INTO cashier_refunds (id, tenant_id, invoice_id, order_id, amount_minor, reason, status, created_by_user_id)
+             VALUES ($1,$2,$3,$4,$5,$6,'PENDING',$7)`,
+            [randomUUID(), tenantId, inv.id, orderId, netPaid, `Order cancelled: ${reason}`, userId]
+          );
+        }
+        await client.query(
+          `UPDATE cashier_invoices
+           SET status = 'CANCELLED',
+               refunded_amount_minor = refunded_amount_minor + $3,
+               due_amount_minor = 0,
+               updated_at = NOW()
+           WHERE tenant_id = $1 AND id = $2`,
+          [tenantId, inv.id, Math.max(0, netPaid)]
+        );
+      }
+
+      await client.query(
+        `UPDATE order_bookings
+         SET status = 'CANCELLED', cancelled_at = NOW(), cancelled_by_user_id = $3, cancel_reason = $4, updated_at = NOW()
+         WHERE tenant_id = $1 AND id = $2`,
+        [tenantId, orderId, userId, reason]
+      );
+      await client.query(`UPDATE queue_tokens SET status = 'CANCELLED' WHERE tenant_id = $1 AND order_id = $2`, [
+        tenantId,
+        orderId
+      ]);
+
+      return { orderId, status: "CANCELLED" as const, walletRefundMinor, cashierRefundMinor };
+    });
   }
 };
 

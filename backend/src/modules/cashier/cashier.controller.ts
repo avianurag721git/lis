@@ -12,10 +12,20 @@ const ok = <T>(res: Response, data: T, status: number = HTTP_STATUS.OK): void =>
 
 const roleOf = (req: Request): UserRole => (req.authUser?.role as UserRole) ?? "STAFF";
 
+/** Reads the optional `Idempotency-Key` header (bounded length) used to de-duplicate payment retries. */
+export const idempotencyKeyOf = (req: Request): string | null => {
+  const raw = req.get("idempotency-key")?.trim();
+  if (!raw) return null;
+  if (raw.length > 120 || !/^[A-Za-z0-9:_\-.]+$/.test(raw)) {
+    throw new AppError("Invalid Idempotency-Key header", HTTP_STATUS.BAD_REQUEST, "INVALID_IDEMPOTENCY_KEY");
+  }
+  return raw;
+};
+
 export const listCashierQueue = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     if (!req.tenantId) throw new AppError("Tenant required", HTTP_STATUS.BAD_REQUEST, "TENANT_REQUIRED");
-    const orders = await cashierService.listUnpaidOrders(req.tenantId, roleOf(req));
+    const orders = await cashierService.listUnpaidOrders(req.tenantId);
     ok(res, { orders });
   } catch (err) {
     next(err);
@@ -25,7 +35,7 @@ export const listCashierQueue = async (req: Request, res: Response, next: NextFu
 export const getCashierBill = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     if (!req.tenantId) throw new AppError("Tenant required", HTTP_STATUS.BAD_REQUEST, "TENANT_REQUIRED");
-    const bill = await cashierService.getBill(req.tenantId, routeParam(req.params.orderId)!, roleOf(req));
+    const bill = await cashierService.getBill(req.tenantId, routeParam(req.params.orderId)!);
     ok(res, { bill });
   } catch (err) {
     next(err);
@@ -37,10 +47,13 @@ export const adjustCashierBill = async (req: Request, res: Response, next: NextF
     if (!req.tenantId || !req.authUser?.userId) {
       throw new AppError("Auth/tenant required", HTTP_STATUS.BAD_REQUEST, "CONTEXT_REQUIRED");
     }
-    const bill = await cashierService.adjustItems(req.tenantId, req.authUser.userId, roleOf(req), {
-      orderId: routeParam(req.params.orderId)!,
-      ...req.body
-    });
+    const bill = await cashierService.adjustItems(
+      req.tenantId,
+      req.authUser.userId,
+      roleOf(req),
+      { ...req.body, orderId: routeParam(req.params.orderId)! },
+      { permissions: req.authUser.permissions ?? [] }
+    );
     ok(res, { bill });
   } catch (err) {
     next(err);
@@ -70,10 +83,13 @@ export const collectCashierPayment = async (req: Request, res: Response, next: N
     if (!req.tenantId || !req.authUser?.userId) {
       throw new AppError("Auth/tenant required", HTTP_STATUS.BAD_REQUEST, "CONTEXT_REQUIRED");
     }
-    const result = await cashierService.collectPayment(req.tenantId, req.authUser.userId, roleOf(req), {
-      orderId: routeParam(req.params.orderId)!,
-      ...req.body
-    });
+    const result = await cashierService.collectPayment(
+      req.tenantId,
+      req.authUser.userId,
+      roleOf(req),
+      { ...req.body, orderId: routeParam(req.params.orderId)! },
+      { idempotencyKey: idempotencyKeyOf(req) }
+    );
     ok(res, result);
   } catch (err) {
     next(err);

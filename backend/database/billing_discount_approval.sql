@@ -2,7 +2,7 @@
 
 ALTER TABLE cashier_invoices DROP CONSTRAINT IF EXISTS cashier_invoices_status_check;
 ALTER TABLE cashier_invoices ADD CONSTRAINT cashier_invoices_status_check
-  CHECK (status IN ('UNPAID', 'PARTIALLY_PAID', 'PAID', 'PENDING_APPROVAL'));
+  CHECK (status IN ('UNPAID', 'PARTIALLY_PAID', 'PAID', 'PENDING_APPROVAL', 'CANCELLED'));
 
 ALTER TABLE cashier_invoices ADD COLUMN IF NOT EXISTS discount_status TEXT NOT NULL DEFAULT 'APPROVED'
   CHECK (discount_status IN ('APPROVED', 'PENDING_APPROVAL', 'REJECTED'));

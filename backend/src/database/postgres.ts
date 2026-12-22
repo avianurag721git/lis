@@ -9,6 +9,12 @@ const pool = new Pool({
   connectionString: env.databaseUrl || undefined
 });
 
+// An idle client can error (e.g. network drop, server restart). Without a listener, Node treats
+// that as an unhandled error and the whole process crashes.
+pool.on("error", (err) => {
+  console.error("Postgres idle client error (connection will be replaced):", err.message);
+});
+
 export const db = {
   query(text: string, params: unknown[] = []): Promise<QueryResult<any>> {
     return pool.query(text, params);

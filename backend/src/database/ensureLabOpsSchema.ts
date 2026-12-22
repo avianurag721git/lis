@@ -3,6 +3,11 @@ import path from "path";
 import { db } from "./postgres";
 import { env } from "../config/env";
 import { logger } from "../common/logger/logger";
+import { splitSharedParameters } from "../modules/catalog/parameterDecoupling";
+import { runMethodologyBackfillOnce } from "../modules/catalog/methodologyDefaults";
+import { ensureBillingSchema } from "../modules/billing/billingSchema";
+import { ensureReportSecuritySchema } from "../modules/pdf-engine/reportSecurity.schema";
+import { ensureSamplesSchema } from "../modules/samples/samplesSchema";
 
 /** Remove `--` line comments (outside single-quoted strings). */
 const stripLineComments = (sql: string): string => {
@@ -211,6 +216,26 @@ export const ensureLabOpsSchema = async (): Promise<void> => {
   await applySqlFile("../../database/order_lifecycle.sql", "order_lifecycle");
   await applySqlFile("../../database/referral_doctors_v2.sql", "referral_doctors_v2");
   await applySqlFile("../../database/auth_users.sql", "auth_users");
+  await applySqlFile("../../database/auth_users_sessions.sql", "auth_users_sessions");
+  await applySqlFile("../../database/2026_12_catalog_fixes.sql", "catalog_fixes_2026_12");
 
   await ensureCriticalPatches();
+  await ensureBillingSchema();
+  try {
+    await ensureReportSecuritySchema();
+  } catch (err) {
+    logger.error({ err }, "report security schema failed");
+  }
+  try {
+    await ensureSamplesSchema();
+  } catch (err) {
+    logger.error({ err }, "samples recollection schema failed");
+  }
+
+  try {
+    await splitSharedParameters();
+    await runMethodologyBackfillOnce();
+  } catch (err) {
+    logger.error({ err }, "catalog parameter decoupling/backfill failed");
+  }
 };

@@ -32,5 +32,7 @@ export type AnalyzerIngestResult = {
   labResultIds: string[];
   populatedCount: number;
   unmatchedCodes: string[];
+  /** Parameters where a technician/earlier value already existed and the analyzer value was not applied. */
+  preservedParameterIds: string[];
   protocol: AnalyzerProtocol;
 };

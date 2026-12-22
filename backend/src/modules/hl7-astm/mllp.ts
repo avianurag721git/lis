@@ -6,6 +6,7 @@
 export const MLLP_START = 0x0b;
 export const MLLP_END_FS = 0x1c;
 export const MLLP_END_CR = 0x0d;
+const MAX_FRAME_BYTES = 2 * 1024 * 1024;
 
 export const wrapMllp = (payload: string): Buffer => {
   const body = Buffer.from(payload, "utf8");
@@ -39,7 +40,11 @@ export class MllpBuffer {
           break;
         }
       }
-      if (end < 0) break;
+      if (end < 0) {
+        // Unterminated frame larger than any real analyzer message: drop it rather than grow unbounded.
+        if (this.buf.length > MAX_FRAME_BYTES) this.buf = Buffer.alloc(0);
+        break;
+      }
 
       const payload = this.buf.subarray(1, end).toString("utf8");
       messages.push(payload);

@@ -14,8 +14,8 @@ type DraftRule = Omit<RangeRule, "id">;
 
 const emptyRule = (): DraftRule => ({
   gender: "ALL",
-  ageMin: 18,
-  ageMax: 120,
+  ageMin: null,
+  ageMax: null,
   normalMin: null,
   normalMax: null
 });
@@ -25,6 +25,44 @@ const inputTypeOptions: Array<{ value: ParameterInputType; label: string }> = [
   { value: "DROPDOWN", label: "Dropdown" },
   { value: "TEXT", label: "Text" },
   { value: "FORMULA", label: "Formula (calculated)" }
+];
+
+/** Common methods / techniques offered as suggestions; any free text is still accepted. */
+const METHODOLOGY_SUGGESTIONS = [
+  "Photometry (SLS-Hb)",
+  "Electrical impedance",
+  "Flow cytometry",
+  "Microscopy (peripheral smear)",
+  "Microscopy (centrifuged urine deposit)",
+  "Microhematocrit (centrifugation)",
+  "Westergren",
+  "Calculated",
+  "GOD-POD",
+  "Hexokinase",
+  "HPLC",
+  "Immunoturbidimetry",
+  "Jaffe kinetic",
+  "Enzymatic",
+  "Urease-GLDH (kinetic)",
+  "Uricase-POD",
+  "ISE (indirect)",
+  "ISE (direct)",
+  "Diazo (DPD)",
+  "IFCC (without P5P)",
+  "IFCC (AMP buffer)",
+  "Biuret",
+  "Bromocresol green (BCG)",
+  "CHOD-PAP",
+  "GPO-PAP",
+  "Direct enzymatic",
+  "CLIA",
+  "ECLIA",
+  "ELISA",
+  "Dipstick (reflectance photometry)",
+  "Agglutination (slide)",
+  "Agglutination (tube)",
+  "Culture & sensitivity",
+  "RT-PCR"
 ];
 
 const aliasFromName = (name: string): string =>
@@ -55,6 +93,7 @@ export const TestParameterStudio = (): JSX.Element => {
     analyzerCode: ""
   });
   const [rules, setRules] = useState<DraftRule[]>([emptyRule()]);
+  const [applyToAllTests, setApplyToAllTests] = useState(false);
   const [formulaPreviewValues, setFormulaPreviewValues] = useState("");
   const [formulaPreviewResult, setFormulaPreviewResult] = useState<string>("");
 
@@ -86,8 +125,11 @@ export const TestParameterStudio = (): JSX.Element => {
     [studio, selectedParamId]
   );
 
+  const sharedWithTests = selectedParam?.sharedWithTests ?? [];
+
   useEffect(() => {
     if (!selectedParam) return;
+    setApplyToAllTests(false);
     setDraft({
       name: selectedParam.name,
       unit: selectedParam.unit ?? "",
@@ -122,10 +164,8 @@ export const TestParameterStudio = (): JSX.Element => {
           unit: draft.unit.trim() || null,
           inputType: draft.inputType,
           formula: draft.inputType === "FORMULA" ? draft.formula.trim() || null : null,
-          formulaAlias:
-            draft.inputType === "FORMULA"
-              ? draft.formulaAlias.trim() || aliasFromName(draft.name)
-              : null,
+          // H2: Always keep formulaAlias for every parameter so dependent formulas do not break
+          formulaAlias: draft.formulaAlias.trim() || aliasFromName(draft.name),
           dropdownOptions:
             draft.inputType === "DROPDOWN"
               ? draft.dropdownOptions
@@ -138,12 +178,19 @@ export const TestParameterStudio = (): JSX.Element => {
           methodology: draft.methodology.trim() || null,
           analyzerCode: draft.analyzerCode.trim() || null
         },
-        ranges: rules
+        ranges: rules,
+        testId,
+        applyToAllTests: sharedWithTests.length > 0 && applyToAllTests
       });
     },
-    onSuccess: async () => {
-      setMsg("Parameter saved.");
-      await qc.invalidateQueries({ queryKey: ["test-studio", testId] });
+    onSuccess: async (param) => {
+      if (param.id !== selectedParamId) {
+        setMsg("Saved for this test only — it now has its own copy of this parameter.");
+        setSelectedParamId(param.id);
+      } else {
+        setMsg(applyToAllTests && sharedWithTests.length ? "Saved for all tests using this parameter." : "Parameter saved.");
+      }
+      await qc.invalidateQueries({ queryKey: ["test-studio"] });
     },
     onError: () => setMsg("Save failed.")
   });
@@ -278,7 +325,11 @@ export const TestParameterStudio = (): JSX.Element => {
                   }`}
                 >
                   {p.name}
-                  <span className="block text-[10px] text-muted-foreground">{p.inputType ?? "NUMERIC"}</span>
+                  <span className="block text-[10px] text-muted-foreground">
+                    {p.inputType ?? "NUMERIC"}
+                    {p.methodology ? ` · ${p.methodology}` : ""}
+                    {p.sharedWithTests?.length ? ` · shared with ${p.sharedWithTests.length} test(s)` : ""}
+                  </span>
                 </button>
               </li>
             ))}
@@ -294,6 +345,24 @@ export const TestParameterStudio = (): JSX.Element => {
               </span>
             ) : null}
           </div>
+
+          {selectedParamId && sharedWithTests.length > 0 ? (
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs space-y-2">
+              <p>
+                This parameter is also used by{" "}
+                <strong>{sharedWithTests.map((t) => t.name).join(", ")}</strong>. By default your changes apply to
+                this test only (it gets its own copy).
+              </p>
+              <label className="inline-flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={applyToAllTests}
+                  onChange={(e) => setApplyToAllTests(e.target.checked)}
+                />
+                Apply changes to all {sharedWithTests.length + 1} tests
+              </label>
+            </div>
+          ) : null}
 
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="block space-y-1">
@@ -422,12 +491,24 @@ export const TestParameterStudio = (): JSX.Element => {
           </div>
 
           <label className="block space-y-1">
-            <span className="text-xs font-medium">Methodology note</span>
+            <span className="text-xs font-medium">Method / technique</span>
             <input
               className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
               value={draft.methodology}
               onChange={(e) => setDraft((d) => ({ ...d, methodology: e.target.value }))}
+              list="methodology-suggestions"
+              maxLength={200}
+              placeholder="e.g. Electrical impedance, Microhematocrit (centrifugation), Westergren, CLIA"
             />
+            <datalist id="methodology-suggestions">
+              {METHODOLOGY_SUGGESTIONS.map((m) => (
+                <option key={m} value={m} />
+              ))}
+            </datalist>
+            <span className="block text-[11px] text-muted-foreground">
+              How this lab obtains the result. Printed in the report&apos;s method column and kept with each verified
+              result, so later changes do not alter issued reports.
+            </span>
           </label>
 
           <div className="space-y-2">

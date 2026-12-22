@@ -1,7 +1,22 @@
 import { httpClient } from "../../services/http";
 
 export type Department = { id: string; name: string };
-export type Test = { id: string; departmentId: string; name: string; code: string | null };
+export type Test = {
+  id: string;
+  departmentId: string;
+  name: string;
+  code: string | null;
+  priceMinor?: number;
+  sampleType?: string;
+  tubeColor?: string;
+};
+export type TestPackage = {
+  id: string;
+  name: string;
+  code: string | null;
+  priceMinor: number;
+  testIds: string[];
+};
 export type Parameter = { id: string; name: string; unit: string | null; valueType: "NUMERIC" | "TEXT" };
 export type TestParameter = {
   /** Parameter ID (global). */
@@ -40,7 +55,12 @@ export type RangeRule = {
   normalMax: number | null;
 };
 
-export type TestParameterStudio = TestParameter & ParameterDetail & { ranges: RangeRule[] };
+export type TestParameterStudio = TestParameter &
+  ParameterDetail & {
+    ranges: RangeRule[];
+    /** Other tests in this lab using the same parameter record (empty when the test owns it). */
+    sharedWithTests?: Array<{ id: string; name: string }>;
+  };
 
 export type TestStudioPayload = {
   test: Test;
@@ -61,9 +81,37 @@ export const catalogApi = {
     const { data } = await httpClient.get<{ tests: Test[] }>(`/catalog/departments/${departmentId}/tests`);
     return data.tests;
   },
-  async createTest(departmentId: string, input: { name: string; code?: string | null }): Promise<Test> {
+  async createTest(
+    departmentId: string,
+    input: { name: string; code?: string | null; priceMinor?: number; sampleType?: string; tubeColor?: string }
+  ): Promise<Test> {
     const { data } = await httpClient.post<{ test: Test }>(`/catalog/departments/${departmentId}/tests`, input);
     return data.test;
+  },
+  async updateTest(
+    testId: string,
+    input: Partial<{ name: string; code: string | null; priceMinor: number; sampleType: string; tubeColor: string }>
+  ): Promise<Test> {
+    const { data } = await httpClient.patch<{ test: Test }>(`/catalog/tests/${testId}`, input);
+    return data.test;
+  },
+  async listPackages(): Promise<TestPackage[]> {
+    const { data } = await httpClient.get<{ packages: TestPackage[] }>("/catalog/packages");
+    return data.packages;
+  },
+  async createPackage(input: { name: string; code?: string | null; priceMinor: number; testIds: string[] }): Promise<TestPackage> {
+    const { data } = await httpClient.post<{ package: TestPackage }>("/catalog/packages", input);
+    return data.package;
+  },
+  async updatePackage(
+    packageId: string,
+    input: { name: string; code?: string | null; priceMinor: number; testIds: string[] }
+  ): Promise<TestPackage> {
+    const { data } = await httpClient.put<{ package: TestPackage }>(`/catalog/packages/${packageId}`, input);
+    return data.package;
+  },
+  async deletePackage(packageId: string): Promise<void> {
+    await httpClient.delete(`/catalog/packages/${packageId}`);
   },
   async listParameters(testId: string): Promise<TestParameter[]> {
     const { data } = await httpClient.get<{ parameters: TestParameter[] }>(`/catalog/tests/${testId}/parameters`);
@@ -136,6 +184,9 @@ export const catalogApi = {
         analyzerCode: string | null;
       }>;
       ranges?: Array<Omit<RangeRule, "id">>;
+      /** Test being edited; a shared parameter is copied for it unless `applyToAllTests`. */
+      testId?: string;
+      applyToAllTests?: boolean;
     }
   ): Promise<ParameterDetail> {
     const { data } = await httpClient.put<{ parameter: ParameterDetail }>(

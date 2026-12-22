@@ -23,7 +23,8 @@ type ListInput = {
   limit: number;
 };
 
-const SENSITIVE_KEYS = new Set(["password", "token", "refreshToken", "accessToken", "authorization"]);
+/** Any key that looks like a credential, secret or identifier is dropped before it is stored. */
+const SENSITIVE_KEY = /pass(word|wd)?|secret|token|authorization|cookie|pin|passcode|aadhaar|ssn|signature|licen[cs]e/i;
 
 const sanitizeObject = (value: unknown): unknown => {
   if (Array.isArray(value)) {
@@ -31,7 +32,7 @@ const sanitizeObject = (value: unknown): unknown => {
   }
   if (value && typeof value === "object") {
     return Object.entries(value as Record<string, unknown>).reduce<Record<string, unknown>>((acc, [key, val]) => {
-      if (SENSITIVE_KEYS.has(key)) {
+      if (SENSITIVE_KEY.test(key)) {
         return acc;
       }
       acc[key] = sanitizeObject(val);

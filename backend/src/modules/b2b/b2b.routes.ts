@@ -4,6 +4,7 @@ import { authenticate } from "../../common/middleware/auth.middleware";
 import { attachUserPermissions, requirePermission } from "../../common/middleware/permission.middleware";
 import { requireTenant } from "../../common/middleware/tenant.middleware";
 import { validate } from "../../common/middleware/validate.middleware";
+import { denyFranchiseeRole } from "./b2b.access";
 import {
   bulkUpload,
   confirmRecharge,
@@ -12,14 +13,32 @@ import {
   getFranchisee,
   getLedger,
   getRateCard,
+  linkFranchiseeUser,
   listFranchisees,
   listWallet,
   setRateCard,
+  unlinkFranchiseeUser,
   upsertFranchisee,
   walletWebhook
 } from "./b2b.controller";
 
 const franchiseeIdParam = z.object({ params: z.object({ franchiseeId: z.string().uuid() }) });
+
+const isoDate = z
+  .string()
+  .trim()
+  .max(40)
+  .refine((v) => !Number.isNaN(Date.parse(v)), { message: "Invalid date" });
+
+const dateRangeQuery = z
+  .object({
+    from: isoDate.optional(),
+    to: isoDate.optional(),
+    format: z.enum(["json", "csv", "pdf"]).optional()
+  })
+  .refine((q) => !q.from || !q.to || Date.parse(q.from) <= Date.parse(q.to), {
+    message: "'from' must be on or before 'to'"
+  });
 
 const upsertSchema = z.object({
   body: z.object({
@@ -38,8 +57,11 @@ const upsertSchema = z.object({
 const pricesSchema = z.object({
   params: z.object({ franchiseeId: z.string().uuid() }),
   body: z.object({
-    tests: z.array(z.object({ testId: z.string().uuid(), priceMinor: z.number().int().min(0) })).optional(),
-    packages: z.array(z.object({ packageId: z.string().uuid(), priceMinor: z.number().int().min(0) })).optional()
+    tests: z.array(z.object({ testId: z.string().uuid(), priceMinor: z.number().int().positive() })).max(1000).optional(),
+    packages: z
+      .array(z.object({ packageId: z.string().uuid(), priceMinor: z.number().int().positive() }))
+      .max(1000)
+      .optional()
   })
 });
 
@@ -53,19 +75,21 @@ const rechargeSchema = z.object({
 
 const rechargeBodySchema = z.object({
   body: z.object({
-    franchiseeId: z.string().uuid(),
+    franchiseeId: z.string().uuid().optional(),
     amountMinor: z.number().int().positive(),
     gateway: z.enum(["STRIPE", "RAZORPAY"]).optional()
   })
 });
 
+/** Only the provider order / payment-intent id is used; it is verified with the gateway. */
 const confirmSchema = z.object({
   params: z.object({ franchiseeId: z.string().uuid() }),
-  body: z.object({
-    amountMinor: z.number().int().positive(),
-    gateway: z.enum(["STRIPE", "RAZORPAY"]),
-    gatewayRef: z.string().min(3).max(120)
-  })
+  body: z
+    .object({
+      providerOrderId: z.string().trim().min(3).max(120).optional(),
+      gatewayRef: z.string().trim().min(3).max(120).optional()
+    })
+    .refine((b) => Boolean(b.providerOrderId || b.gatewayRef), { message: "providerOrderId is required" })
 });
 
 const bulkSchema = z.object({
@@ -77,14 +101,14 @@ const bulkSchema = z.object({
 
 const bulkUploadSchema = z.object({
   body: z.object({
-    franchiseeId: z.string().uuid(),
+    franchiseeId: z.string().uuid().optional(),
     csv: z.string().min(10).max(2_000_000)
   })
 });
 
 const createOrderSchema = z.object({
   body: z.object({
-    franchiseeId: z.string().uuid(),
+    franchiseeId: z.string().uuid().optional(),
     patientId: z.string().uuid().optional(),
     patient: z
       .object({
@@ -111,65 +135,64 @@ const createOrderSchema = z.object({
 
 const ledgerSchema = z.object({
   params: z.object({ franchiseeId: z.string().uuid() }),
-  query: z
-    .object({
-      from: z.string().optional(),
-      to: z.string().optional(),
-      format: z.enum(["json", "csv", "pdf"]).optional()
-    })
-    .optional()
+  query: dateRangeQuery
+});
+
+const linkUserSchema = z.object({
+  params: z.object({ franchiseeId: z.string().uuid() }),
+  body: z.object({ userId: z.string().trim().min(1).max(120) })
+});
+
+const unlinkUserSchema = z.object({
+  params: z.object({ franchiseeId: z.string().uuid(), userId: z.string().trim().min(1).max(120) })
 });
 
 const b2bRouter = Router();
 const authed = [authenticate, attachUserPermissions, requireTenant] as const;
+const walletAccess = requirePermission("B2B_WALLET_MANAGE");
+/** Lab-side administration (franchisee master data, credit limits, rate cards, user links). */
+const labAdmin = [requirePermission("SETTINGS_MANAGE"), denyFranchiseeRole] as const;
 
-b2bRouter.get("/franchisees", ...authed, requirePermission("B2B_WALLET_MANAGE"), listFranchisees);
-b2bRouter.post("/franchisees", ...authed, requirePermission("B2B_WALLET_MANAGE"), validate(upsertSchema), upsertFranchisee);
-b2bRouter.get("/franchisees/:franchiseeId", ...authed, requirePermission("B2B_WALLET_MANAGE"), validate(franchiseeIdParam), getFranchisee);
-b2bRouter.get(
-  "/franchisees/:franchiseeId/rate-card",
+b2bRouter.get("/franchisees", ...authed, walletAccess, listFranchisees);
+b2bRouter.post("/franchisees", ...authed, ...labAdmin, validate(upsertSchema), upsertFranchisee);
+b2bRouter.get("/franchisees/:franchiseeId", ...authed, walletAccess, validate(franchiseeIdParam), getFranchisee);
+b2bRouter.get("/franchisees/:franchiseeId/rate-card", ...authed, walletAccess, validate(franchiseeIdParam), getRateCard);
+b2bRouter.put("/franchisees/:franchiseeId/rate-card", ...authed, ...labAdmin, validate(pricesSchema), setRateCard);
+b2bRouter.post("/franchisees/:franchiseeId/users", ...authed, ...labAdmin, validate(linkUserSchema), linkFranchiseeUser);
+b2bRouter.delete(
+  "/franchisees/:franchiseeId/users/:userId",
   ...authed,
-  requirePermission("B2B_WALLET_MANAGE"),
-  validate(franchiseeIdParam),
-  getRateCard
+  ...labAdmin,
+  validate(unlinkUserSchema),
+  unlinkFranchiseeUser
 );
-b2bRouter.put("/franchisees/:franchiseeId/rate-card", ...authed, requirePermission("B2B_WALLET_MANAGE"), validate(pricesSchema), setRateCard);
 b2bRouter.get(
   "/franchisees/:franchiseeId/wallet",
   ...authed,
-  requirePermission("B2B_WALLET_MANAGE"),
-  validate(franchiseeIdParam),
+  walletAccess,
+  validate(z.object({ params: z.object({ franchiseeId: z.string().uuid() }), query: dateRangeQuery })),
   listWallet
 );
-b2bRouter.post(
-  "/franchisees/:franchiseeId/wallet/recharge",
-  ...authed,
-  requirePermission("B2B_WALLET_MANAGE"),
-  validate(rechargeSchema),
-  createRecharge
-);
-b2bRouter.post(
-  "/franchisees/:franchiseeId/wallet/confirm",
-  ...authed,
-  requirePermission("B2B_WALLET_MANAGE"),
-  validate(confirmSchema),
-  confirmRecharge
-);
-b2bRouter.post(
-  "/franchisees/:franchiseeId/bulk-orders",
-  ...authed,
-  requirePermission("B2B_WALLET_MANAGE"),
-  validate(bulkSchema),
-  bulkUpload
-);
+b2bRouter.post("/franchisees/:franchiseeId/wallet/recharge", ...authed, walletAccess, validate(rechargeSchema), createRecharge);
+b2bRouter.post("/franchisees/:franchiseeId/wallet/confirm", ...authed, walletAccess, validate(confirmSchema), confirmRecharge);
+b2bRouter.post("/franchisees/:franchiseeId/bulk-orders", ...authed, walletAccess, validate(bulkSchema), bulkUpload);
 
-b2bRouter.post("/orders/create", ...authed, requirePermission("B2B_WALLET_MANAGE", "ORDER_CREATE"), validate(createOrderSchema), createB2BOrder);
-b2bRouter.post("/orders/bulk-upload", ...authed, requirePermission("B2B_WALLET_MANAGE"), validate(bulkUploadSchema), bulkUpload);
-b2bRouter.post("/wallet/recharge", ...authed, requirePermission("B2B_WALLET_MANAGE"), validate(rechargeBodySchema), createRecharge);
-b2bRouter.get("/ledger/:franchiseeId", ...authed, requirePermission("B2B_WALLET_MANAGE"), validate(ledgerSchema), getLedger);
+b2bRouter.post(
+  "/orders/create",
+  ...authed,
+  requirePermission("B2B_WALLET_MANAGE", "ORDER_CREATE"),
+  validate(createOrderSchema),
+  createB2BOrder
+);
+b2bRouter.post("/orders/bulk-upload", ...authed, walletAccess, validate(bulkUploadSchema), bulkUpload);
+b2bRouter.post("/wallet/recharge", ...authed, walletAccess, validate(rechargeBodySchema), createRecharge);
+b2bRouter.get("/ledger/:franchiseeId", ...authed, walletAccess, validate(ledgerSchema), getLedger);
 
-/** Raw-body webhook (mounted before express.json in app.ts). */
+/**
+ * Gateway webhook. Must be mounted before express.json() so the raw body is available for
+ * signature verification; express.raw accepts any content type here because gateways vary.
+ */
 const b2bWalletWebhookRouter = Router();
-b2bWalletWebhookRouter.post("/webhook", express.raw({ type: "application/json" }), walletWebhook);
+b2bWalletWebhookRouter.post("/webhook", express.raw({ type: () => true, limit: "1mb" }), walletWebhook);
 
 export { b2bRouter, b2bWalletWebhookRouter };

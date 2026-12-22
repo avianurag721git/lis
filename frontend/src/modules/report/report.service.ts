@@ -23,8 +23,6 @@ export type ActiveReportTemplate = {
   items: TemplateItem[];
 };
 
-type TestResult = { testName: string; value: string; referenceRange: string };
-
 type ParameterValue = {
   parameterId: string;
   value: string;
@@ -61,27 +59,5 @@ export const reportApi = {
   }> {
     const { data } = await httpClient.post("/reports/evaluate", payload);
     return data;
-  },
-
-  async generate(payload: {
-    patientId: string;
-    patientName: string;
-    patientPhone: string;
-    pathologistName: string;
-    patientGender: PatientGender;
-    patientAgeYears: number;
-    templateType?: ReportTemplateType;
-    parameterResults: Array<{ parameterId: string; value: string }>;
-  }): Promise<{ reportId: string; reportUrl: string }> {
-    const { data } = await httpClient.post("/reports", payload);
-    return data;
-  },
-
-  async getStatus(reportId: string): Promise<{ status: "PENDING" | "READY"; reportUrl: string | null }> {
-    const { data } = await httpClient.get(`/reports/${reportId}/status`);
-    return data;
-  },
-  getDownloadUrl(reportId: string): string {
-    return `${httpClient.defaults.baseURL}/reports/${reportId}/download`;
   }
 };

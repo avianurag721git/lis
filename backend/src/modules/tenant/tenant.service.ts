@@ -6,6 +6,7 @@ import { saasTenantRepository } from "../saas/saasTenant.repository";
 import { subscriptionRepository } from "../saas/subscription.repository";
 import { SubscriptionPlan } from "../saas/saas.types";
 import { tenantRepository } from "./tenant.repository";
+import { RESERVED_SUBDOMAINS } from "../saas-admin/saasAdmin.validation";
 import { Tenant } from "./tenant.types";
 
 type CreateTenantInput = {
@@ -21,16 +22,25 @@ type TenantLoginOption = {
 
 export const tenantService = {
   async createTenant(input: CreateTenantInput): Promise<Tenant> {
+    if (RESERVED_SUBDOMAINS.includes(input.subdomain.toLowerCase() as (typeof RESERVED_SUBDOMAINS)[number])) {
+      throw new AppError("This subdomain is reserved", HTTP_STATUS.BAD_REQUEST, "SUBDOMAIN_RESERVED");
+    }
     const existing = tenantRepository.findBySubdomain(input.subdomain);
-    if (existing) {
+    const existingInDb = await saasTenantRepository.findBySubdomain(input.subdomain);
+    if (existing || existingInDb) {
       throw new AppError("Subdomain already in use", HTTP_STATUS.CONFLICT, "SUBDOMAIN_EXISTS");
     }
     const tenant = tenantRepository.create(input);
-    try {
-      await saasTenantRepository.upsertFromTenant(tenant, "STARTER");
-      await subscriptionRepository.createInitialSubscription(tenant.id, "STARTER");
-    } catch (err) {
-      logger.warn({ err, tenantId: tenant.id }, "SaaS registry sync failed (database optional)");
+    // The SaaS registry is the source of truth when a database is configured. A failure here
+    // must surface as an error, never as a silent "201 Created" for a half-made tenant.
+    if (env.databaseUrl) {
+      try {
+        await saasTenantRepository.upsertFromTenant(tenant, "STARTER");
+        await subscriptionRepository.createInitialSubscription(tenant.id, "STARTER");
+      } catch (err) {
+        logger.error({ err, tenantId: tenant.id }, "SaaS registry write failed");
+        throw new AppError("Could not create tenant", HTTP_STATUS.INTERNAL_SERVER_ERROR, "TENANT_PERSIST_FAILED");
+      }
     }
     return tenant;
   },
@@ -73,20 +83,25 @@ export const tenantService = {
     }
   },
 
+  /**
+   * Labs offered on the login screen. Only active labs; the platform tenant is excluded (it
+   * has its own portal). Returns id and label only: no contact details or internal config.
+   */
   async listLoginTenants(): Promise<TenantLoginOption[]> {
     const options = new Map<string, TenantLoginOption>();
 
     const pgTenants = await saasTenantRepository.listAll();
     for (const row of pgTenants) {
+      if (row.id === "platform") continue;
+      if (row.subscriptionStatus === "SUSPENDED" || row.subscriptionStatus === "CANCELED") continue;
       const displayName = row.configuration?.brandingName?.trim() || row.name;
       options.set(row.id, { id: row.id, label: `${displayName} (${row.subdomain})` });
     }
 
     for (const row of tenantRepository.listAll()) {
-      if (!options.has(row.id)) {
-        const displayName = row.configuration?.brandingName?.trim() || row.name;
-        options.set(row.id, { id: row.id, label: `${displayName} (${row.subdomain})` });
-      }
+      if (row.id === "platform" || options.has(row.id)) continue;
+      const displayName = row.configuration?.brandingName?.trim() || row.name;
+      options.set(row.id, { id: row.id, label: `${displayName} (${row.subdomain})` });
     }
 
     if (env.authSeedDemoUser && !options.has(env.authSeedTenantId)) {
@@ -94,10 +109,6 @@ export const tenantService = {
         id: env.authSeedTenantId,
         label: `Demo Tenant (${env.authSeedTenantId})`
       });
-    }
-
-    if (env.authSeedDemoUser && !options.has("platform")) {
-      options.set("platform", { id: "platform", label: "Platform (Super Admin)" });
     }
 
     return Array.from(options.values());

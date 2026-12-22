@@ -48,6 +48,25 @@ export const collectSample = async (
   return { orderId: sample.orderId, barcode: sample.barcode };
 };
 
+/** Signing requires a stored pathologist profile (name + licence); idempotent. */
+export const ensurePathologistProfile = async (token: string): Promise<void> => {
+  await apiFetch("/pathologist/profile", token, {
+    method: "PUT",
+    body: JSON.stringify({ fullName: "Dr. QA Pathologist", medicalLicenseNumber: "QA-REG-12345" })
+  });
+};
+
+/** Latest report version for an order; returns the QR verification token from its verify URL. */
+export const latestVerifyToken = async (token: string, orderId: string): Promise<string> => {
+  const body = (await apiFetch(`/api/reports/generate/${orderId}`, token, { method: "POST" })) as {
+    data?: { verifyUrl?: string; report?: { verifyUrl?: string } };
+  };
+  const url = body.data?.verifyUrl ?? body.data?.report?.verifyUrl ?? "";
+  const t = new URL(url, "http://x").searchParams.get("t");
+  if (!t) throw new Error(`No verify token in ${url}`);
+  return t;
+};
+
 export const getVerifyReport = async (orderId: string, verifyToken?: string) => {
   const q = verifyToken ? `?t=${verifyToken}` : "";
   const res = await fetch(`${API}/api/reports/verify-public/${orderId}${q}`);

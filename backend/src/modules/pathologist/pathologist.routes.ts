@@ -4,6 +4,7 @@ import { authenticate } from "../../common/middleware/auth.middleware";
 import { attachUserPermissions, requirePermission } from "../../common/middleware/permission.middleware";
 import { requireTenant } from "../../common/middleware/tenant.middleware";
 import { validate } from "../../common/middleware/validate.middleware";
+import { safeImageUrlSchema } from "../../common/security/imageUrl.schema";
 import {
   getProfile,
   getReviewQueue,
@@ -13,12 +14,11 @@ import {
   verifySingle
 } from "./pathologist.controller";
 
+// Signer identity (name, licence, signature) is taken from the stored pathologist profile only;
+// any such fields in the request body are ignored by the controller.
 const verifySingleSchema = z.object({
   body: z.object({
     labResultId: z.string().uuid(),
-    digitalSignatureUrl: z.string().min(1).max(2000).optional().nullable(),
-    medicalLicenseNumber: z.string().min(2).max(80).optional().nullable(),
-    pathologistName: z.string().min(2).max(120).optional().nullable(),
     clinicalImpression: z.string().trim().max(2000).optional().nullable()
   })
 });
@@ -26,11 +26,8 @@ const verifySingleSchema = z.object({
 const verifyBatchSchema = z.object({
   body: z
     .object({
-      orderIds: z.array(z.string().uuid()).optional(),
-      labResultIds: z.array(z.string().uuid()).optional(),
-      digitalSignatureUrl: z.string().min(1).max(2000).optional().nullable(),
-      medicalLicenseNumber: z.string().min(2).max(80).optional().nullable(),
-      pathologistName: z.string().min(2).max(120).optional().nullable()
+      orderIds: z.array(z.string().uuid()).max(200).optional(),
+      labResultIds: z.array(z.string().uuid()).max(500).optional()
     })
     .refine((b) => (b.orderIds?.length ?? 0) > 0 || (b.labResultIds?.length ?? 0) > 0, {
       message: "orderIds or labResultIds required"
@@ -40,7 +37,8 @@ const verifyBatchSchema = z.object({
 const rejectSchema = z.object({
   body: z.object({
     labResultId: z.string().uuid(),
-    note: z.string().trim().min(3).max(2000)
+    note: z.string().trim().min(3).max(2000),
+    recollect: z.boolean().optional()
   })
 });
 
@@ -48,7 +46,7 @@ const profileSchema = z.object({
   body: z.object({
     fullName: z.string().trim().min(2).max(120),
     medicalLicenseNumber: z.string().trim().min(2).max(80),
-    digitalSignatureUrl: z.string().min(1).max(2000).optional().nullable()
+    digitalSignatureUrl: z.union([z.literal(""), safeImageUrlSchema]).optional().nullable()
   })
 });
 

@@ -7,6 +7,7 @@ export const PERMISSIONS = [
   "PATHOLOGIST_VERIFY",
   "BILLING_CREATE",
   "DISCOUNT_APPROVE_HIGH",
+  "REFUND_APPROVE",
   "B2B_WALLET_MANAGE",
   "REAGENT_MANAGE",
   "QC_MANAGE",
@@ -79,7 +80,7 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<LabUserRole, Permission[]> = {
   RECEPTIONIST: ["PATIENT_MANAGE", "ORDER_CREATE", "BILLING_CREATE"],
   PHLEBOTOMIST: ["SAMPLE_COLLECT"],
   LAB_TECH: ["SAMPLE_RECEIVE", "RESULT_ENTRY", "REAGENT_MANAGE", "QC_MANAGE"],
-  PATHOLOGIST: ["PATHOLOGIST_VERIFY", "ANALYTICS_VIEW", "RESULT_ENTRY"],
+  PATHOLOGIST: ["PATHOLOGIST_VERIFY", "ANALYTICS_VIEW"],
   B2B_FRANCHISEE: ["B2B_WALLET_MANAGE", "ORDER_CREATE"],
   PATIENT: []
 };
@@ -94,7 +95,8 @@ export const resolveEffectivePermissions = (user: PermissionSubject): Permission
   if (role === "SUPER_ADMIN" || role === "LAB_MANAGER") {
     return [...PERMISSIONS];
   }
-  if (user.customPermissions && user.customPermissions.length > 0) {
+  // Mirrors the server: an explicit array (even empty) is authoritative.
+  if (Array.isArray(user.customPermissions)) {
     return [...user.customPermissions];
   }
   return [...ROLE_DEFAULT_PERMISSIONS[role]];
@@ -130,6 +132,7 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   PATHOLOGIST_VERIFY: "Pathologist verification",
   BILLING_CREATE: "Billing & payments",
   DISCOUNT_APPROVE_HIGH: "High discount approval",
+  REFUND_APPROVE: "Refunds & order cancellation",
   B2B_WALLET_MANAGE: "B2B franchisee wallet",
   REAGENT_MANAGE: "Reagent inventory",
   QC_MANAGE: "Quality control & instruments",
