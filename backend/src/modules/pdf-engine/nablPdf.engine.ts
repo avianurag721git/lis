@@ -13,6 +13,7 @@ import { tenantService } from "../tenant/tenant.service";
 import { labResultService } from "../lab-results/labResult.service";
 import { PendingLabResultRow } from "../lab-results/labResult.types";
 import { reportObjectStore } from "./reportObjectStore";
+import { reportLayoutTemplatesService } from "../report-templates/reportTemplates.service";
 import { ensureReportSecuritySchema } from "./reportSecurity.schema";
 import { aiPathologistService, flattenVerifiedResults } from "../ai-pathologist/aiPathologist.service";
 import { PatientSummaryOutput } from "../ai-pathologist/aiPathologist.types";
@@ -326,12 +327,11 @@ const drawModernLetterhead = (doc: PDFKit.PDFDocument, ctx: ReportContext): numb
 
   for (const field of sortedEnabled(header.fields, "left")) {
     if (field.id === "nablBadge") {
+      const reg = branding.nablRegNo?.trim();
+      if (!reg) continue;
       doc.roundedRect(x, startY + 2, 52, 32, 3).fillAndStroke(primary, primary);
       doc.fillColor("#fff").font("Helvetica-Bold").fontSize(8.5).text("NABL", x + 12, startY + 7);
-      const reg = branding.nablRegNo?.trim();
-      if (reg) {
-        doc.font("Helvetica").fontSize(5).text(reg, x + 2, startY + 20, { width: 48, align: "center" });
-      }
+      doc.font("Helvetica").fontSize(5).text(reg, x + 2, startY + 20, { width: 48, align: "center" });
       x += 58;
     } else if (field.id === "nabhBadge") {
       doc.roundedRect(x, startY + 2, 52, 32, 3).fillAndStroke(secondary, secondary);
@@ -430,12 +430,11 @@ const drawClassicLetterhead = (doc: PDFKit.PDFDocument, ctx: ReportContext): num
         /* ignore bad logo */
       }
     } else if (field.id === "nablBadge") {
+      const reg = branding.nablRegNo?.trim();
+      if (!reg) continue;
       doc.roundedRect(x, 26, 54, 34, 3).fillAndStroke(primary, primary);
       doc.fillColor("#fff").font("Helvetica-Bold").fontSize(9).text("NABL", x + 13, 32);
-      const reg = branding.nablRegNo?.trim();
-      if (reg) {
-        doc.font("Helvetica").fontSize(5).text(reg, x + 3, 46, { width: 48, align: "center" });
-      }
+      doc.font("Helvetica").fontSize(5).text(reg, x + 3, 46, { width: 48, align: "center" });
       x += 60;
     } else if (field.id === "nabhBadge") {
       doc.roundedRect(x, 26, 54, 34, 3).fillAndStroke(secondary, secondary);
@@ -1036,14 +1035,31 @@ export const nablPdfEngine = {
     const first = verifiedRows[0]!;
     const tenantConfig: TenantConfiguration = await tenantService.resolveTenantConfiguration(input.tenantId);
     const branding: TenantBranding = { ...defaultBranding(), ...(tenantConfig.branding ?? {}) };
-    const layout = resolveLayout(branding);
+    const template = await reportLayoutTemplatesService.resolveForReport(
+      input.tenantId,
+      verifiedRows.map((r) => r.departmentId)
+    );
+    const layout = template.templateVersionId ? template.layout : resolveLayout(branding);
     branding.reportLayout = layout;
-    const detailed = tenantConfig.reportTemplate === "DETAILED";
-    const profile = await labResultService.getPathologistProfile(input.tenantId, input.userId);
+    const detailed = template.reportMode === "DETAILED";
 
-    const pathName = first.pathologistName ?? profile.fullName;
-    const license = first.pathologistLicense ?? profile.medicalLicenseNumber;
-    const signatureUrl = first.pathologistSignatureUrl ?? profile.digitalSignatureUrl;
+    // The signer is the pathologist who verified the results — never the user generating the PDF
+    // (who may be a lab manager or template administrator).
+    const signerUserId = first.pathologistUserId;
+    const profile =
+      signerUserId && (!first.pathologistName || !first.pathologistSignatureUrl)
+        ? await labResultService.getPathologistProfile(input.tenantId, signerUserId)
+        : null;
+    const pathName = first.pathologistName || profile?.fullName || "";
+    if (!pathName) {
+      throw new AppError(
+        "The verifying pathologist has no name on their signing profile. Ask them to complete it before issuing the report.",
+        HTTP_STATUS.CONFLICT,
+        "SIGNER_PROFILE_INCOMPLETE"
+      );
+    }
+    const license = first.pathologistLicense ?? profile?.medicalLicenseNumber ?? "";
+    const signatureUrl = first.pathologistSignatureUrl ?? profile?.digitalSignatureUrl ?? null;
     const pathologistLine = `${pathName}${license ? ` (${license})` : ""}`;
 
     const reportedAt =
@@ -1070,7 +1086,7 @@ export const nablPdfEngine = {
       textxalign: "center"
     });
 
-    const labName = tenantConfig.brandingName || "DiagLab Diagnostics";
+    const labName = tenantConfig.brandingName?.trim() || "Laboratory";
     const logoPng =
       isFieldEnabled(layout.header.fields, "logo") && branding.logoUrl
         ? await fetchImageBuffer(branding.logoUrl)
@@ -1180,7 +1196,8 @@ export const nablPdfEngine = {
     await ensureDir();
     const localPath = path.join(reportsDir, `${input.orderId}.pdf.enc`);
     await fs.promises.writeFile(localPath, encrypted);
-    const stored = await reportObjectStore.putEncryptedReport(input.tenantId, input.orderId, encrypted);
+    const verificationId = crypto.randomUUID();
+    const stored = await reportObjectStore.putEncryptedReport(input.tenantId, input.orderId, encrypted, verificationId);
     const filePath = stored.storageUri;
 
     const reportUrl = `/api/reports/download/${input.orderId}`;
@@ -1212,13 +1229,24 @@ export const nablPdfEngine = {
       // The upsert above holds the order_reports row lock, serializing version numbering per order.
       await client.query(
         `INSERT INTO report_verifications
-           (id, tenant_id, order_id, version, verify_token_hash, pdf_sha256, is_preliminary, created_by_user_id)
+           (id, tenant_id, order_id, version, verify_token_hash, pdf_sha256, is_preliminary, created_by_user_id,
+            template_version_id, file_path)
          VALUES (
            $1, $2, $3,
            COALESCE((SELECT MAX(version) FROM report_verifications WHERE tenant_id = $2 AND order_id = $3), 0) + 1,
-           $4, $5, $6, $7
+           $4, $5, $6, $7, $8, $9
          )`,
-        [crypto.randomUUID(), input.tenantId, input.orderId, sha256Hex(verifyToken), pdfSha256, preliminary, input.userId]
+        [
+          verificationId,
+          input.tenantId,
+          input.orderId,
+          sha256Hex(verifyToken),
+          pdfSha256,
+          preliminary,
+          input.userId,
+          template.templateVersionId,
+          filePath
+        ]
       );
     });
 
@@ -1268,6 +1296,8 @@ export const nablPdfEngine = {
   ): Promise<{
     valid: boolean;
     orderId: string;
+    labName?: string | undefined;
+    labLogoUrl?: string | undefined;
     orderNumber?: string;
     reportDate?: string;
     version?: number;
@@ -1280,7 +1310,7 @@ export const nablPdfEngine = {
     await ensureReportSecuritySchema();
     const row = (
       await db.query(
-        `SELECT v.version, v.pdf_sha256, v.is_preliminary, v.created_at, o.order_number,
+        `SELECT v.tenant_id, v.version, v.pdf_sha256, v.is_preliminary, v.created_at, o.order_number,
                 (SELECT MAX(v2.version) FROM report_verifications v2
                   WHERE v2.tenant_id = v.tenant_id AND v2.order_id = v.order_id) AS latest_version
          FROM report_verifications v
@@ -1292,9 +1322,13 @@ export const nablPdfEngine = {
     ).rows[0];
     if (!row) return { valid: false, orderId };
     const version = Number(row.version);
+    // Lab identity is disclosed only for a valid token, and is the issuing tenant's own branding.
+    const issuer = await tenantService.resolveTenantConfiguration(String(row.tenant_id)).catch(() => null);
     return {
       valid: true,
       orderId,
+      labName: issuer?.brandingName?.trim() || undefined,
+      labLogoUrl: issuer?.branding?.logoUrl ?? issuer?.logoUrl ?? undefined,
       orderNumber: row.order_number as string,
       reportDate: new Date(row.created_at).toISOString(),
       version,

@@ -13,8 +13,8 @@
     "seed": "tsx src/scripts/seedSampleData.ts",
     "seed:sample": "tsx src/scripts/seedSampleData.ts",
     "seed:prod": "tsx src/scripts/seedSampleData.ts",
-
     "test:report-layout": "tsx src/modules/saas/reportLayout.types.test.ts",
+    "test:unit": "tsx src/modules/saas/reportLayout.types.test.ts && tsx src/modules/lab-results/formula.engine.test.ts && tsx src/modules/patients/patientIdentity.test.ts && tsx src/modules/auth/permissions.test.ts && tsx src/modules/inventory/westgard.engine.test.ts && tsx src/common/age/patientAge.test.ts && tsx src/modules/tenant/onboardingRules.test.ts",
     "validate:reports": "tsx src/scripts/validateNablReports.ts"
   },
   "dependencies": {

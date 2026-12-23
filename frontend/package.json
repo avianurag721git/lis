@@ -10,7 +10,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "start": "vite preview",
-    "test:report-layout": "npx --yes tsx src/modules/tenant/reportLayout.types.test.ts"
+    "test:report-layout": "npx --yes tsx src/modules/tenant/reportLayout.types.test.ts",
+    "test:unit": "npx --yes tsx src/modules/tenant/reportLayout.types.test.ts && npx --yes tsx src/utils/discount.test.ts && npx --yes tsx src/features/dashboards/dashboardView.test.ts && npx --yes tsx src/utils/onboarding.test.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.105.0",

@@ -26,7 +26,10 @@ export const tripIdParamSchema = validate(
 
 export const bookingIdParamSchema = validate(
   z.object({
-    params: z.object({ bookingId: z.string().uuid() })
+    params: z.object({ bookingId: z.string().uuid() }),
+    query: z.object({
+      phoneTail: z.string().regex(/^\d{4}$/, "phoneTail must be the last 4 digits of the registered mobile")
+    })
   })
 );
 
@@ -92,7 +95,8 @@ export const getTripByOrder = async (req: Request, res: Response, next: NextFunc
 
 export const getPublicTrack = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const track = await logisticsService.getPublicTrack(routeParam(req.params.bookingId) as string);
+    const phoneTail = typeof req.query.phoneTail === "string" ? req.query.phoneTail : "";
+    const track = await logisticsService.getPublicTrack(routeParam(req.params.bookingId) as string, phoneTail);
     res.status(HTTP_STATUS.OK).json({ success: true, data: track });
   } catch (err) {
     next(err);

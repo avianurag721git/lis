@@ -13,7 +13,7 @@ export const inventoryAlertService = {
     reorderLevel: number;
     purchaseOrderNumber?: string;
   }): Promise<void> {
-    const subject = `[DiagLab] Low reagent stock: ${input.reagentName} (${input.lotNumber})`;
+    const subject = `[LIS] Low reagent stock: ${input.reagentName} (${input.lotNumber})`;
     const poLine = input.purchaseOrderNumber
       ? ` Auto-drafted purchase order ${input.purchaseOrderNumber}.`
       : "";
@@ -53,7 +53,7 @@ export const inventoryAlertService = {
     reagentLot?: string | null;
     instrumentCode?: string | null;
   }): Promise<void> {
-    const subject = `[DiagLab] QC HOLD: Westgard ${input.rule} on ${input.parameterName}`;
+    const subject = `[LIS] QC HOLD: Westgard ${input.rule} on ${input.parameterName}`;
     const body = `QC reject rule ${input.rule} fired for ${input.parameterName}. Patient result verification is blocked until hold is resolved.`;
     logger.warn({ ...input, subject }, "QC_HOLD_ALERT");
     if (env.inventoryAlertWebhookUrl) {

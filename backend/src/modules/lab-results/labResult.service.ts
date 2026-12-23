@@ -3,7 +3,7 @@ import { db } from "../../database/postgres";
 import { env } from "../../config/env";
 import { AppError } from "../../common/errors/AppError";
 import { HTTP_STATUS } from "../../common/constants/httpStatus";
-import { coerceIsoDate } from "../../common/age/patientAge";
+import { coerceIsoDate, formatAgeRecord } from "../../common/age/patientAge";
 import {
   FormulaContext,
   aliasFromParameterName,
@@ -73,6 +73,40 @@ const chooseBestRule = (
   );
 };
 
+const assertSampleReceivedForResult = async (tenantId: string, orderId: string, testId: string): Promise<void> => {
+  const linked = await db.query(
+    `SELECT s.status
+     FROM sample_tests st
+     JOIN samples s ON s.id = st.sample_id AND s.tenant_id = st.tenant_id
+     WHERE st.tenant_id = $1 AND s.order_id = $2 AND st.test_id = $3
+     LIMIT 1`,
+    [tenantId, orderId, testId]
+  );
+  if (linked.rows[0]) {
+    if (linked.rows[0].status !== "RECEIVED_IN_LAB") {
+      throw new AppError(
+        "Results can be entered only after the specimen is received in the laboratory",
+        HTTP_STATUS.CONFLICT,
+        "SAMPLE_NOT_RECEIVED"
+      );
+    }
+    return;
+  }
+  const fallback = await db.query(
+    `SELECT 1 FROM samples
+     WHERE tenant_id = $1 AND order_id = $2 AND status = 'RECEIVED_IN_LAB'
+     LIMIT 1`,
+    [tenantId, orderId]
+  );
+  if (!fallback.rows[0]) {
+    throw new AppError(
+      "Results can be entered only after the specimen is received in the laboratory",
+      HTTP_STATUS.CONFLICT,
+      "SAMPLE_NOT_RECEIVED"
+    );
+  }
+};
+
 // C1 + H10: Expand both TEST and PACKAGE order items (deduped) and respect sample_tests tube linkage when present.
 const ensurePendingLabResults = async (tenantId: string, orderId?: string): Promise<void> => {
   const params: unknown[] = [tenantId];
@@ -111,7 +145,7 @@ const ensurePendingLabResults = async (tenantId: string, orderId?: string): Prom
              WHERE st.tenant_id = o.tenant_id
                AND s.order_id = o.id
                AND st.test_id = et.test_id
-               AND s.status IN ('COLLECTED', 'IN_TRANSIT', 'RECEIVED_IN_LAB')
+               AND s.status = 'RECEIVED_IN_LAB'
            )
          )
          OR (
@@ -124,7 +158,7 @@ const ensurePendingLabResults = async (tenantId: string, orderId?: string): Prom
              SELECT 1 FROM samples s
              WHERE s.tenant_id = o.tenant_id
                AND s.order_id = o.id
-               AND s.status IN ('COLLECTED', 'IN_TRANSIT', 'RECEIVED_IN_LAB')
+               AND s.status = 'RECEIVED_IN_LAB'
            )
          )
        )
@@ -637,6 +671,13 @@ const mapPendingRow = async (tenantId: string, row: any): Promise<PendingLabResu
     patientPhone: row.patient_phone ?? null,
     patientGender: row.patient_gender,
     patientAgeYears: row.patient_age_years != null ? Number(row.patient_age_years) : null,
+    patientAgeCompact: formatAgeRecord(
+      {
+        dateOfBirth: coerceIsoDate(row.patient_dob as Date | string | null | undefined),
+        ageDays: row.patient_age_days != null ? Number(row.patient_age_days) : null
+      },
+      { compact: true }
+    ),
     patientDob: coerceIsoDate(row.patient_dob as Date | string | null | undefined),
     testId: row.test_id,
     testName: row.test_name,
@@ -654,25 +695,35 @@ const mapPendingRow = async (tenantId: string, row: any): Promise<PendingLabResu
     pathologistName: row.pathologist_name ?? null,
     pathologistLicense: row.pathologist_license ?? null,
     pathologistSignatureUrl: row.pathologist_signature_url ?? null,
+    pathologistUserId: row.pathologist_user_id ?? null,
     approvedByUserId: row.approved_by_user_id ?? null,
     entries
   };
 };
 
+/** Completed years: calendar `age()` for a DOB, otherwise the entered age (see `yearsFromAgeDays`). */
+export const PATIENT_AGE_YEARS_SQL = `CASE
+                WHEN p.date_of_birth IS NOT NULL THEN EXTRACT(YEAR FROM age(CURRENT_DATE, p.date_of_birth))::int
+                WHEN p.age_days IS NOT NULL THEN FLOOR((p.age_days + 0.5) / 365.25)::int
+                ELSE p.age_years
+              END`;
+
+/** Range-matching age in days; mirrors `normalizedAgeDaysFromDob` in common/age/patientAge.ts. */
+export const PATIENT_AGE_DAYS_SQL = `CASE
+                WHEN p.date_of_birth IS NOT NULL THEN
+                  ROUND(EXTRACT(YEAR FROM age(CURRENT_DATE, p.date_of_birth)) * 365.25)::int
+                  + LEAST(GREATEST(CURRENT_DATE - (p.date_of_birth
+                      + make_interval(years => EXTRACT(YEAR FROM age(CURRENT_DATE, p.date_of_birth))::int))::date, 0), 364)
+                WHEN p.age_days IS NOT NULL THEN p.age_days
+                WHEN p.age_years IS NOT NULL THEN ROUND(p.age_years * 365.25)::int
+                ELSE NULL
+              END`;
+
 const pendingSelectSql = `SELECT lr.*, o.order_number,
               p.name AS patient_name, COALESCE(p.uhid, p.patient_code) AS patient_uhid, p.phone AS patient_phone,
               p.gender AS patient_gender, p.date_of_birth AS patient_dob,
-              CASE
-                WHEN p.date_of_birth IS NOT NULL THEN (CURRENT_DATE - p.date_of_birth)::numeric / 365.25
-                WHEN p.age_days IS NOT NULL THEN p.age_days::numeric / 365.25
-                ELSE p.age_years::numeric
-              END AS patient_age_years,
-              CASE
-                WHEN p.date_of_birth IS NOT NULL THEN (CURRENT_DATE - p.date_of_birth)::numeric
-                WHEN p.age_days IS NOT NULL THEN p.age_days::numeric
-                WHEN p.age_years IS NOT NULL THEN (p.age_years::numeric * 365.25)
-                ELSE NULL
-              END AS patient_age_days,
+              ${PATIENT_AGE_YEARS_SQL} AS patient_age_years,
+              ${PATIENT_AGE_DAYS_SQL} AS patient_age_days,
               t.name AS test_name, t.sample_type AS test_sample_type, d.name AS department_name,
               rd.name AS referral_doctor_name,
               (SELECT MIN(s.collected_at) FROM samples s WHERE s.order_id = o.id AND s.tenant_id = o.tenant_id) AS sample_collected_at,
@@ -684,8 +735,8 @@ const pendingSelectSql = `SELECT lr.*, o.order_number,
 const pendingFromSql = `FROM lab_results lr
        JOIN order_bookings o ON o.id = lr.order_id
        JOIN patients p ON p.id = lr.patient_id
-       JOIN tests t ON t.id = lr.test_id
-       JOIN departments d ON d.id = lr.department_id
+       JOIN tests t ON t.id = lr.test_id AND t.tenant_id = lr.tenant_id
+       JOIN departments d ON d.id = lr.department_id AND d.tenant_id = lr.tenant_id
        LEFT JOIN referral_doctors rd ON rd.id = o.referral_doctor_id AND rd.tenant_id = o.tenant_id`;
 
 export const labResultService = {
@@ -727,17 +778,8 @@ export const labResultService = {
     ensurePg();
     const lr = await db.query(
       `SELECT lr.*, p.gender AS patient_gender,
-              CASE
-                WHEN p.date_of_birth IS NOT NULL THEN (CURRENT_DATE - p.date_of_birth)::numeric / 365.25
-                WHEN p.age_days IS NOT NULL THEN p.age_days::numeric / 365.25
-                ELSE p.age_years::numeric
-              END AS patient_age_years,
-              CASE
-                WHEN p.date_of_birth IS NOT NULL THEN (CURRENT_DATE - p.date_of_birth)::numeric
-                WHEN p.age_days IS NOT NULL THEN p.age_days::numeric
-                WHEN p.age_years IS NOT NULL THEN (p.age_years::numeric * 365.25)
-                ELSE NULL
-              END AS patient_age_days
+              ${PATIENT_AGE_YEARS_SQL} AS patient_age_years,
+              ${PATIENT_AGE_DAYS_SQL} AS patient_age_days
        FROM lab_results lr
        JOIN patients p ON p.id = lr.patient_id
        WHERE lr.tenant_id = $1 AND lr.id = $2 LIMIT 1`,
@@ -750,6 +792,8 @@ export const labResultService = {
     if (row.status === "TECHNICIAN_APPROVED" || row.status === "PATHOLOGIST_APPROVED" || row.status === "PATHOLOGIST_VERIFIED") {
       throw new AppError("Result already approved", HTTP_STATUS.CONFLICT, "ALREADY_APPROVED");
     }
+
+    await assertSampleReceivedForResult(tenantId, row.order_id, row.test_id);
 
     // First entry into work: PENDING → PROCESSING and auto-deduct reagent lot
     if (row.status === "PENDING") {
@@ -795,6 +839,9 @@ export const labResultService = {
         "CRITICAL_ACK_REQUIRED"
       );
     }
+
+    const { qcService } = await import("../inventory/qc.service.js");
+    await qcService.assertVerificationAllowed(tenantId, [input.labResultId]);
 
     await db.query(
       `UPDATE lab_results
@@ -896,8 +943,8 @@ export const labResultService = {
     }
     return {
       userId,
-      fullName: "Pathologist",
-      medicalLicenseNumber: "MCI-000000",
+      fullName: "",
+      medicalLicenseNumber: "",
       digitalSignatureUrl: null
     };
   },

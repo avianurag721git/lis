@@ -1,4 +1,5 @@
 import { httpClient } from "../../services/http";
+import { withIdempotencyKey } from "../../modules/payment/idempotency";
 import type { Patient } from "../../modules/patients/patients.service";
 
 export type CollectionType = "WALK_IN" | "HOME_COLLECTION" | "B2B_FRANCHISEE";
@@ -97,6 +98,19 @@ export const ordersApi = {
     return data.data;
   },
 
+  async cancel(
+    orderId: string,
+    reason: string
+  ): Promise<{ orderId: string; status: "CANCELLED"; walletRefundMinor: number; cashierRefundMinor: number }> {
+    const { data } = await httpClient.post<
+      ApiOk<{ orderId: string; status: "CANCELLED"; walletRefundMinor: number; cashierRefundMinor: number }>
+    >(
+      `/orders/${orderId}/cancel`,
+      { reason }
+    );
+    return data.data;
+  },
+
   async book(payload: {
     patientId?: string;
     patient?: Partial<Patient> & { mobile?: string; uhid?: string };
@@ -113,16 +127,19 @@ export const ordersApi = {
     patient: Patient | null;
     barcodeStickerPayloads: BarcodeStickerPayload[];
   }> {
-    const { data } = await httpClient.post<
-      ApiOk<{
-        order: OrderBookingDto;
-        items: Array<{ id: string; name: string; priceMinor: number; quantity: number; itemType: string }>;
-        samples: SampleDto[];
-        patient: Patient | null;
-        barcodeStickerPayloads: BarcodeStickerPayload[];
-      }>
-    >("/orders/book", payload);
-    return data.data;
+    // A retry after a timeout or double click reuses the key, so the server returns the first booking.
+    return withIdempotencyKey("orders.book", payload, undefined, async (headers) => {
+      const { data } = await httpClient.post<
+        ApiOk<{
+          order: OrderBookingDto;
+          items: Array<{ id: string; name: string; priceMinor: number; quantity: number; itemType: string }>;
+          samples: SampleDto[];
+          patient: Patient | null;
+          barcodeStickerPayloads: BarcodeStickerPayload[];
+        }>
+      >("/orders/book", payload, { headers });
+      return data.data;
+    });
   },
 
   async pipeline(orderId: string): Promise<OrderPipelineStatus> {

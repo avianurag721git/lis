@@ -169,8 +169,11 @@ export const PhlebotomistMobileView = (): JSX.Element => {
   return (
     <section className="page-shell phlebo-mobile">
       <div className="page-head">
-        <h1 className="page-title">Phlebotomist — home collection</h1>
-        <p className="page-subtitle">Start GPS tracking, collect samples, then log transit temperature.</p>
+        <h1 className="page-title">Sample collection</h1>
+        <p className="page-subtitle">
+          Collect samples for walk-in and home-collection orders. For home visits, start GPS tracking and log transit
+          temperature.
+        </p>
       </div>
       {kioskAlert ? (
         <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex items-center gap-2 text-sm font-medium">

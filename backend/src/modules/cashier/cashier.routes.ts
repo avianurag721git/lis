@@ -7,13 +7,17 @@ import { validate } from "../../common/middleware/validate.middleware";
 import {
   adjustCashierBill,
   collectCashierPayment,
+  completeCashierRefund,
   createCashierInvoice,
   downloadCashierInvoice,
   getCashierBill,
   listCashierInvoices,
   listCashierPayments,
-  listCashierQueue
+  listCashierQueue,
+  listCashierRefunds,
+  rejectCashierRefund
 } from "./cashier.controller";
+import { REFUND_METHODS } from "./cashier.types";
 
 const orderIdParam = z.object({ params: z.object({ orderId: z.string().uuid() }) });
 
@@ -60,9 +64,35 @@ const paySchema = z.object({
   })
 });
 
+const refundIdParam = z.object({ refundId: z.string().uuid() });
+
+const completeRefundSchema = z.object({
+  params: refundIdParam,
+  body: z.object({
+    method: z.enum(REFUND_METHODS),
+    disbursementReference: z.string().trim().max(120).optional().nullable()
+  })
+});
+
+const rejectRefundSchema = z.object({
+  params: refundIdParam,
+  body: z.object({ reason: z.string().trim().min(5, "Give a reason of at least 5 characters").max(500) })
+});
+
 const cashierRouter = Router();
 const authed = [authenticate, attachUserPermissions, requireTenant] as const;
 const billing = requirePermission("BILLING_CREATE");
+
+cashierRouter.get("/refunds", ...authed, billing, listCashierRefunds);
+// Paying out a pending refund is a cashier task; declining one that is owed needs refund approval rights.
+cashierRouter.post("/refunds/:refundId/complete", ...authed, billing, validate(completeRefundSchema), completeCashierRefund);
+cashierRouter.post(
+  "/refunds/:refundId/reject",
+  ...authed,
+  requirePermission("REFUND_APPROVE"),
+  validate(rejectRefundSchema),
+  rejectCashierRefund
+);
 
 cashierRouter.get("/queue", ...authed, billing, listCashierQueue);
 cashierRouter.get("/invoices", ...authed, billing, listCashierInvoices);

@@ -11,6 +11,8 @@ export type Test = {
   priceMinor: number;
   sampleType: string;
   tubeColor: string;
+  isActive: boolean;
+  turnaroundHours: number | null;
 };
 
 export type TestPackage = {

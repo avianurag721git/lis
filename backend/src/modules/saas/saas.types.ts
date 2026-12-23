@@ -149,9 +149,10 @@ export const defaultBranding = (): TenantBranding => ({
   phone: "",
   email: "",
   website: "",
+  // Accreditation is never claimed by default: the badge also requires a configured nablRegNo.
   showNablBadge: true,
   showNabhBadge: false,
-  accreditationLine: "NABL Accredited · ISO 15189:2022 Compliant",
+  accreditationLine: "",
   processedAtLabel: "",
   reportDisclaimer:
     "This is a computer Generated medical diagnostic report that has been validated by Authorized medical practitioner/Doctor, the report does not need physical signature.",
@@ -172,7 +173,7 @@ export const defaultSettings = (plan: SubscriptionPlan = "STARTER"): TenantSetti
 
 export const defaultFinance = (): TenantFinance => ({
   defaultGstPercent: 18,
-  labGstin: "27AABCT1332L000",
+  labGstin: "",
   currencyCode: "INR",
   invoicePrefix: "INV",
   placeOfSupply: ""

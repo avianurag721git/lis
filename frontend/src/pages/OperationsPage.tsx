@@ -1,9 +1,13 @@
 import { useState, useEffect } from "react";
 import { operationsApi, type OperationsStatus } from "../modules/operations/operations.service";
 import { useTenant } from "../modules/tenant/tenant.context";
+import { useAuth } from "../modules/auth/auth.context";
+import { normalizeRole } from "../modules/auth/permissions";
 
 export const OperationsPage = (): JSX.Element => {
   const { hasFeature, saas } = useTenant();
+  const { user } = useAuth();
+  const isSuperAdmin = Boolean(user && normalizeRole(user.role) === "SUPER_ADMIN");
   const [msg, setMsg] = useState<string>("");
   const [err, setErr] = useState<string>("");
   const [loading, setLoading] = useState<"report" | "payment" | null>(null);
@@ -110,14 +114,16 @@ export const OperationsPage = (): JSX.Element => {
           >
             {loading === "report" ? "Running…" : "Generate missing reports"}
           </button>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={loading !== null}
-            onClick={() => void run("payment")}
-          >
-            {loading === "payment" ? "Running…" : "Reconcile Stripe payments"}
-          </button>
+          {isSuperAdmin ? (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={loading !== null}
+              onClick={() => void run("payment")}
+            >
+              {loading === "payment" ? "Running…" : "Reconcile Stripe payments"}
+            </button>
+          ) : null}
         </div>
         {msg ? <p className="text-success" style={{ marginTop: 12 }}>{msg}</p> : null}
         {err ? <p className="text-danger" style={{ marginTop: 12 }}>{err}</p> : null}

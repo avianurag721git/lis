@@ -4,6 +4,7 @@ import { HTTP_STATUS } from "../../common/constants/httpStatus";
 import { labResultService } from "./labResult.service";
 import { emitLabResultApproved } from "../../realtime/sampleEvents";
 import { pathologistService } from "../pathologist/pathologist.service";
+import { auditService } from "../audit/audit.service";
 
 const ok = <T>(res: Response, data: T, status: number = HTTP_STATUS.OK): void => {
   res.status(status).json({ success: true, data });
@@ -30,6 +31,14 @@ export const saveDraftLabResult = async (req: Request, res: Response, next: Next
       throw new AppError("Auth/tenant context missing", HTTP_STATUS.BAD_REQUEST, "CONTEXT_REQUIRED");
     }
     const result = await labResultService.saveDraft(req.tenantId, req.authUser.userId, req.body);
+    auditService.log({
+      userId: req.authUser.userId,
+      tenantId: req.tenantId,
+      action: "UPDATE",
+      entity: "lab_result",
+      entityId: result.labResultId,
+      metadata: { status: result.status, testName: result.testName, orderId: result.orderId }
+    });
     ok(res, { result });
   } catch (err) {
     next(err);
@@ -42,6 +51,14 @@ export const technicianApproveLabResult = async (req: Request, res: Response, ne
       throw new AppError("Auth/tenant context missing", HTTP_STATUS.BAD_REQUEST, "CONTEXT_REQUIRED");
     }
     const result = await labResultService.technicianApprove(req.tenantId, req.authUser.userId, req.body);
+    auditService.log({
+      userId: req.authUser.userId,
+      tenantId: req.tenantId,
+      action: "UPDATE",
+      entity: "lab_result",
+      entityId: result.labResultId,
+      metadata: { status: result.status, testName: result.testName, orderId: result.orderId, step: "technician_approve" }
+    });
     emitLabResultApproved(req.tenantId, result);
     ok(res, { result });
   } catch (err) {

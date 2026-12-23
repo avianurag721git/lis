@@ -57,7 +57,7 @@ export const kioskApi = {
     mobile: string;
     patientName?: string;
     testIds: string[];
-  }): Promise<{ order: { orderNumber: string; netAmountMinor: number }; token: QueueToken; upiUri: string }> {
+  }): Promise<{ order: { orderNumber: string; netAmountMinor: number }; token: QueueToken; upiUri: string | null }> {
     const { data } = await axios.post(`${env.apiUrl}/api/kiosk/book`, input, { headers: deviceHeaders() });
     return data.data;
   },

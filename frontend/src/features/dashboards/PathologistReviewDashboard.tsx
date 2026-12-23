@@ -117,7 +117,7 @@ export const PathologistReviewDashboard = (): JSX.Element => {
                   <td>
                     {item.patientName}
                     <div className="text-muted" style={{ fontSize: 12 }}>
-                      {item.patientAgeYears ?? "—"}Y / {item.patientGender ?? "—"}
+                      {item.patientAgeCompact ?? (item.patientAgeYears != null ? `${item.patientAgeYears}Y` : "—")} / {item.patientGender ?? "—"}
                     </div>
                   </td>
                   <td>

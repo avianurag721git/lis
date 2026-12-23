@@ -67,6 +67,16 @@ export const authSessionRateLimiter = rateLimit({
   ...(authSend != null ? { store: new RedisStore({ sendCommand: authSend, prefix: "rl:auth-session:" }) } : {})
 } as unknown as Options);
 
+/** Public home-collection tracking — UUID plus phone tail still needs abuse protection. */
+export const publicTrackRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: "Too many tracking requests", code: "TRACK_RATE_LIMIT" },
+  ...(apiSend != null ? { store: new RedisStore({ sendCommand: apiSend, prefix: "rl:track:" }) } : {})
+} as unknown as Options);
+
 /** Report PDF download / presign — stricter */
 export const reportDownloadRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,

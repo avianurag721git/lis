@@ -2666,6 +2666,68 @@ input[type="number"]::-webkit-inner-spin-button {
   color: #92400e;
 }
 
+.billing-alert--danger {
+  background: #fee2e2;
+  border: 1px solid #fca5a5;
+  color: #991b1b;
+}
+
+.refund-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.refund-card {
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: grid;
+  gap: 4px;
+}
+
+.refund-card__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.refund-card__meta {
+  margin: 0;
+  font-size: 13px;
+}
+
+.refund-card__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.refund-card__form {
+  display: grid;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.billing-status-pill--refund-pending {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.billing-status-pill--refund-completed {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.billing-status-pill--refund-rejected {
+  background: #f1f5f9;
+  color: #475569;
+}
+
 .billing-section {
   margin-bottom: 16px;
 }

@@ -83,11 +83,60 @@ export const ageDaysFromUnit = (value: number, unit: AgeUnit): number => {
   return Math.round(value * DAYS_PER_YEAR);
 };
 
+/**
+ * Whole years for an age-in-days produced by `ageDaysFromUnit` or `normalizedAgeDaysFromDob`.
+ * `round(Y × 365.25)` can sit up to 0.25 day below Y × 365.25 (41 y → 14975 d), so a plain
+ * floor would report Y − 1; the half-day offset makes the round trip exact.
+ */
+export const yearsFromAgeDays = (ageDays: number): number => Math.floor((ageDays + 0.5) / DAYS_PER_YEAR);
+
 /** AAP / LIS display: days for neonates, months for infants, years thereafter. */
 export const displayPartsFromAgeDays = (ageDays: number): { value: number; unit: AgeUnit } => {
   if (ageDays < NEONATE_DAYS) return { value: Math.max(0, ageDays), unit: "DAYS" };
   if (ageDays < INFANT_DAYS) return { value: Math.max(1, Math.round(ageDays / DAYS_PER_MONTH)), unit: "MONTHS" };
-  return { value: Math.max(1, Math.floor(ageDays / DAYS_PER_YEAR)), unit: "YEARS" };
+  return { value: Math.max(1, yearsFromAgeDays(ageDays)), unit: "YEARS" };
+};
+
+/** Completed calendar years, matching Postgres `age()` (a 29 Feb birthday completes on 1 Mar in common years). */
+export const completedYears = (dob: Date, asOf: Date): number => {
+  let years = asOf.getFullYear() - dob.getFullYear();
+  if (asOf.getMonth() < dob.getMonth() || (asOf.getMonth() === dob.getMonth() && asOf.getDate() < dob.getDate())) {
+    years -= 1;
+  }
+  return years;
+};
+
+/** Completed calendar months. */
+export const completedMonths = (dob: Date, asOf: Date): number => {
+  let months = (asOf.getFullYear() - dob.getFullYear()) * 12 + (asOf.getMonth() - dob.getMonth());
+  if (asOf.getDate() < dob.getDate()) months -= 1;
+  return months;
+};
+
+/** `dob + years`, clamping 29 Feb to 28 Feb like Postgres `date + interval 'N years'`. */
+const addYearsClamped = (dob: Date, years: number): Date => {
+  const d = new Date(dob.getFullYear() + years, dob.getMonth(), dob.getDate());
+  return d.getMonth() === dob.getMonth() ? d : new Date(dob.getFullYear() + years, dob.getMonth() + 1, 0);
+};
+
+/**
+ * Age in days on the same scale as reference-range bounds (`round(years × 365.25)`), so a patient
+ * enters an "18 years and over" range exactly on their 18th birthday regardless of leap days.
+ * Mirrored in SQL by `PATIENT_AGE_DAYS_SQL` in lab-results.
+ */
+export const normalizedAgeDaysFromDob = (dob: Date, asOf: Date): number => {
+  const years = completedYears(dob, asOf);
+  const sinceAnniversary = daysBetweenUtc(addYearsClamped(dob, years), asOf);
+  return Math.round(years * DAYS_PER_YEAR) + Math.min(Math.max(sinceAnniversary, 0), 364);
+};
+
+/** Calendar display for a known date of birth. */
+export const displayPartsFromDob = (dob: Date, asOf: Date): { value: number; unit: AgeUnit } => {
+  const days = daysBetweenUtc(dob, asOf);
+  if (days < NEONATE_DAYS) return { value: Math.max(0, days), unit: "DAYS" };
+  const years = completedYears(dob, asOf);
+  if (years < 2) return { value: Math.max(1, completedMonths(dob, asOf)), unit: "MONTHS" };
+  return { value: years, unit: "YEARS" };
 };
 
 const unitLabel = (value: number, unit: AgeUnit, compact: boolean): string => {
@@ -127,7 +176,9 @@ export const formatAgeRecord = (
     },
     opts?.asOf
   );
+  if (resolved.dateOfBirth) return compact ? resolved.ageCompact : resolved.ageDisplay;
   if (resolved.ageDays != null) return formatAgeFromDays(resolved.ageDays, compact);
+  if (input.ageDays != null) return formatAgeFromDays(input.ageDays, compact);
   return null;
 };
 
@@ -161,15 +212,15 @@ export const resolvePatientAge = (input: PatientAgeInput, asOf: Date = new Date(
     if (days > unitMax("DAYS")) {
       fail("AGE_TOO_LARGE", "Date of birth is out of range");
     }
-    const display = displayPartsFromAgeDays(days);
+    const display = displayPartsFromDob(dob!, asOf);
     return {
       dateOfBirth: toIsoDate(dob!),
       ageValue: display.value,
       ageUnit: display.unit,
-      ageDays: days,
-      ageYears: Math.floor(days / DAYS_PER_YEAR),
-      ageDisplay: formatAgeFromDays(days, false),
-      ageCompact: formatAgeFromDays(days, true)
+      ageDays: normalizedAgeDaysFromDob(dob!, asOf),
+      ageYears: completedYears(dob!, asOf),
+      ageDisplay: unitLabel(display.value, display.unit, false),
+      ageCompact: unitLabel(display.value, display.unit, true)
     };
   }
 
@@ -201,7 +252,7 @@ export const resolvePatientAge = (input: PatientAgeInput, asOf: Date = new Date(
     ageValue: value,
     ageUnit: unit,
     ageDays: days,
-    ageYears: Math.floor(days / DAYS_PER_YEAR),
+    ageYears: unit === "YEARS" ? value : unit === "MONTHS" ? Math.floor(value / 12) : yearsFromAgeDays(days),
     ageDisplay: formatAgeFromDays(days, false),
     ageCompact: formatAgeFromDays(days, true)
   };

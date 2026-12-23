@@ -244,7 +244,7 @@ export const pathologistService = {
       const existing = await client.query(
         `SELECT lr.id, lr.order_id, lr.status, t.sample_type
          FROM lab_results lr
-         JOIN tests t ON t.id = lr.test_id
+         JOIN tests t ON t.id = lr.test_id AND t.tenant_id = lr.tenant_id
          WHERE lr.tenant_id = $1 AND lr.id = $2
          FOR UPDATE OF lr`,
         [tenantId, input.labResultId]

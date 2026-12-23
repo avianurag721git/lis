@@ -13,7 +13,10 @@ import {
   deletePackage,
   getParameterDetail,
   getTestStudio,
+  installStarterCatalogHandler,
   listAllParameters,
+  listCatalogTests,
+  listTestPriceHistory,
   listDepartments,
   listPackages,
   listParametersForTest,
@@ -33,6 +36,7 @@ import {
   createParameterSchema,
   createTestSchema,
   departmentIdParams,
+  listCatalogTestsSchema,
   packageIdParams,
   parameterIdParams,
   previewFormulaSchema,
@@ -68,6 +72,9 @@ catalogRouter.patch(
   validate(updateTestSchema),
   updateTest
 );
+catalogRouter.get("/tests", ...authed, settings, validate(listCatalogTestsSchema), listCatalogTests);
+catalogRouter.get("/tests/:testId/price-history", ...authed, settings, validate(testIdParams), listTestPriceHistory);
+catalogRouter.post("/starter-catalog", ...authed, settings, installStarterCatalogHandler);
 catalogRouter.get("/packages", ...authed, settings, listPackages);
 catalogRouter.post("/packages", ...authed, settings, validate(upsertPackageSchema), createPackage);
 catalogRouter.put(

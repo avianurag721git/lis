@@ -16,7 +16,7 @@ export const buildEplLabel = (payload: BarcodeLabelPayload, size: LabelSizeMm = 
   const h = dots(heightMm, dpmm);
   const copies = Math.max(1, payload.copies ?? 1);
   const barcode = payload.barcode.replace(/[^\x20-\x7E]/g, "");
-  const title = (payload.title ?? "DiagLab").slice(0, 28);
+  const title = (payload.title ?? "").slice(0, 28);
   const line2 = (payload.patientName ?? payload.subtitle ?? "").slice(0, 32);
 
   // EPL uses inches*dpi-ish; Q sets label height in dots, q sets width

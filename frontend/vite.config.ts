@@ -17,6 +17,7 @@ const apiProxyPaths = [
   "platform-auth",
   "api",
   "catalog",
+  "report-templates",
   "patients",
   "orders",
   "samples",

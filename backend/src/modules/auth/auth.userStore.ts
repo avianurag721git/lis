@@ -27,11 +27,13 @@ const rowToUser = (row: Record<string, unknown>): User => {
     createdAt:
       row.created_at instanceof Date
         ? row.created_at.toISOString()
-        : String(row.created_at ?? new Date().toISOString())
+        : String(row.created_at ?? new Date().toISOString()),
+    isActive: row.is_active !== false,
+    mustChangePassword: row.must_change_password === true
   };
 };
 
-const SELECT_COLUMNS = `id, tenant_id, name, email, password_hash, role, custom_permissions, created_at`;
+const SELECT_COLUMNS = `id, tenant_id, name, email, password_hash, role, custom_permissions, created_at, is_active, must_change_password`;
 
 /** Throws on database errors: callers must never treat an outage as "no users". */
 export const loadAuthUsersFromDatabase = async (tenantId?: string): Promise<User[]> => {
@@ -95,8 +97,8 @@ export const upsertAuthUserInDatabase = async (
 export const insertAuthUserIfAbsent = async (user: User): Promise<boolean> => {
   if (!env.databaseUrl) return false;
   const result = await db.query(
-    `INSERT INTO auth_users (id, tenant_id, name, email, password_hash, role, custom_permissions, created_at, updated_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::timestamptz,NOW())
+    `INSERT INTO auth_users (id, tenant_id, name, email, password_hash, role, custom_permissions, created_at, updated_at, must_change_password)
+     VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::timestamptz,NOW(),$9)
      ON CONFLICT (tenant_id, email) DO NOTHING`,
     [
       user.id,
@@ -106,13 +108,55 @@ export const insertAuthUserIfAbsent = async (user: User): Promise<boolean> => {
       user.passwordHash,
       user.role,
       JSON.stringify(user.customPermissions ?? []),
-      user.createdAt
+      user.createdAt,
+      user.mustChangePassword
     ]
   );
   return (result.rowCount ?? 0) > 0;
 };
 
-export const updateAuthUserPasswordInDatabase = async (id: string, passwordHash: string): Promise<void> => {
+export const updateAuthUserPasswordInDatabase = async (
+  id: string,
+  passwordHash: string,
+  mustChangePassword = false
+): Promise<void> => {
   if (!env.databaseUrl) return;
-  await db.query(`UPDATE auth_users SET password_hash = $2, updated_at = NOW() WHERE id = $1`, [id, passwordHash]);
+  await db.query(
+    `UPDATE auth_users SET password_hash = $2, must_change_password = $3, updated_at = NOW() WHERE id = $1`,
+    [id, passwordHash, mustChangePassword]
+  );
+};
+
+/** Activates or deactivates an account. Deactivation also revokes every refresh session. */
+export const setAuthUserActiveInDatabase = async (
+  id: string,
+  tenantId: string,
+  active: boolean,
+  actorUserId: string
+): Promise<void> => {
+  if (!env.databaseUrl) return;
+  await db.transaction(async (client) => {
+    await client.query(
+      `UPDATE auth_users
+       SET is_active = $3,
+           deactivated_at = CASE WHEN $3 THEN NULL ELSE NOW() END,
+           deactivated_by_user_id = CASE WHEN $3 THEN NULL ELSE $4 END,
+           updated_at = NOW()
+       WHERE id = $1 AND tenant_id = $2`,
+      [id, tenantId, active, actorUserId]
+    );
+    if (!active) {
+      await client.query(
+        `UPDATE auth_refresh_sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL`,
+        [id]
+      );
+    }
+  });
+};
+
+export const revokeAllRefreshSessionsInDatabase = async (userId: string): Promise<void> => {
+  if (!env.databaseUrl) return;
+  await db.query(`UPDATE auth_refresh_sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL`, [
+    userId
+  ]);
 };

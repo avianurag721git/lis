@@ -36,7 +36,8 @@ export const createTestSchema = z.object({
     code: z.string().max(30).optional().nullable(),
     priceMinor: z.number().int().min(0).optional(),
     sampleType: z.string().min(1).max(60).optional(),
-    tubeColor: z.string().min(1).max(40).optional()
+    tubeColor: z.string().min(1).max(40).optional(),
+    turnaroundHours: z.number().int().min(1).max(2160).optional().nullable()
   })
 });
 
@@ -44,9 +45,22 @@ export const updateTestSchema = z.object({
   body: z.object({
     name: z.string().min(2).max(120).optional(),
     code: z.string().max(30).optional().nullable(),
-    priceMinor: z.number().int().min(0).optional(),
+    priceMinor: z.number().int().min(0).max(100_000_000).optional(),
     sampleType: z.string().min(1).max(60).optional(),
-    tubeColor: z.string().min(1).max(40).optional()
+    tubeColor: z.string().min(1).max(40).optional(),
+    isActive: z.boolean().optional(),
+    turnaroundHours: z.number().int().min(1).max(2160).optional().nullable(),
+    priceChangeReason: z.string().trim().max(200).optional()
+  })
+});
+
+export const listCatalogTestsSchema = z.object({
+  query: z.object({
+    q: z.string().max(80).optional(),
+    departmentId: z.string().uuid().optional(),
+    status: z.enum(["active", "inactive", "all"]).optional(),
+    page: z.string().regex(/^\d+$/).optional(),
+    pageSize: z.string().regex(/^\d+$/).optional()
   })
 });
 

@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { authenticate } from "../../common/middleware/auth.middleware";
+import { attachUserPermissions, requirePermission } from "../../common/middleware/permission.middleware";
 import { requireTenant } from "../../common/middleware/tenant.middleware";
 import { validate } from "../../common/middleware/validate.middleware";
 import { evaluateReportParameters, getActiveReportTemplateForPatient } from "./report.controller";
@@ -11,17 +12,19 @@ import { activeTemplateQuerySchema, evaluateReportParametersSchema } from "./rep
  */
 const reportRouter = Router();
 
+const authed = [authenticate, attachUserPermissions, requireTenant] as const;
+
 reportRouter.get(
   "/templates/active",
-  authenticate,
-  requireTenant,
+  ...authed,
+  requirePermission("RESULT_ENTRY", "PATHOLOGIST_VERIFY", "SETTINGS_MANAGE"),
   validate(activeTemplateQuerySchema),
   getActiveReportTemplateForPatient
 );
 reportRouter.post(
   "/evaluate",
-  authenticate,
-  requireTenant,
+  ...authed,
+  requirePermission("RESULT_ENTRY", "PATHOLOGIST_VERIFY", "SETTINGS_MANAGE"),
   validate(evaluateReportParametersSchema),
   evaluateReportParameters
 );

@@ -9,7 +9,25 @@ export type Test = {
   priceMinor?: number;
   sampleType?: string;
   tubeColor?: string;
+  isActive?: boolean;
+  turnaroundHours?: number | null;
 };
+export type CatalogTestRow = Required<Omit<Test, "turnaroundHours">> & {
+  turnaroundHours: number | null;
+  departmentName: string;
+  parameterCount: number;
+};
+export type CatalogTestPage = { items: CatalogTestRow[]; total: number; page: number; pageSize: number };
+export type PriceHistoryEntry = {
+  id: string;
+  oldPriceMinor: number | null;
+  newPriceMinor: number;
+  reason: string | null;
+  changedByUserId: string;
+  changedByName: string | null;
+  changedAt: string;
+};
+export type StarterCatalogResult = { testsCreated: number; testsSkipped: number; parametersCreated: number };
 export type TestPackage = {
   id: string;
   name: string;
@@ -83,17 +101,57 @@ export const catalogApi = {
   },
   async createTest(
     departmentId: string,
-    input: { name: string; code?: string | null; priceMinor?: number; sampleType?: string; tubeColor?: string }
+    input: {
+      name: string;
+      code?: string | null;
+      priceMinor?: number;
+      sampleType?: string;
+      tubeColor?: string;
+      turnaroundHours?: number | null;
+    }
   ): Promise<Test> {
     const { data } = await httpClient.post<{ test: Test }>(`/catalog/departments/${departmentId}/tests`, input);
     return data.test;
   },
   async updateTest(
     testId: string,
-    input: Partial<{ name: string; code: string | null; priceMinor: number; sampleType: string; tubeColor: string }>
+    input: Partial<{
+      name: string;
+      code: string | null;
+      priceMinor: number;
+      sampleType: string;
+      tubeColor: string;
+      isActive: boolean;
+      turnaroundHours: number | null;
+      priceChangeReason: string;
+    }>
   ): Promise<Test> {
     const { data } = await httpClient.patch<{ test: Test }>(`/catalog/tests/${testId}`, input);
     return data.test;
+  },
+  async searchTests(query: {
+    q?: string;
+    departmentId?: string;
+    status?: "active" | "inactive" | "all";
+    page?: number;
+    pageSize?: number;
+  }): Promise<CatalogTestPage> {
+    const params: Record<string, string> = {};
+    if (query.q) params.q = query.q;
+    if (query.departmentId) params.departmentId = query.departmentId;
+    if (query.status) params.status = query.status;
+    params.page = String(query.page ?? 1);
+    params.pageSize = String(query.pageSize ?? 25);
+    const { data } = await httpClient.get<CatalogTestPage>("/catalog/tests", { params });
+    return data;
+  },
+  async priceHistory(testId: string): Promise<PriceHistoryEntry[]> {
+    const { data } = await httpClient.get<{ history: PriceHistoryEntry[] }>(`/catalog/tests/${testId}/price-history`);
+    return data.history;
+  },
+  async installStarterCatalog(): Promise<StarterCatalogResult> {
+    const { data } = await httpClient.post<{ result: StarterCatalogResult }>("/catalog/starter-catalog", {});
+    return data.result;
   },
   async listPackages(): Promise<TestPackage[]> {
     const { data } = await httpClient.get<{ packages: TestPackage[] }>("/catalog/packages");

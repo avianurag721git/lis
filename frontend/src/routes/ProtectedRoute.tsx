@@ -4,6 +4,7 @@ import { useAuth } from "../modules/auth/auth.context";
 import type { Permission } from "../modules/auth/permissions";
 import { normalizeRole } from "../modules/auth/permissions";
 import { AccessDeniedPage } from "../pages/AccessDeniedPage";
+import { ChangePasswordPage } from "../pages/ChangePasswordPage";
 
 export const ProtectedRoute = (): JSX.Element => {
   const { isAuthenticated, isRestoring, user } = useAuth();
@@ -19,6 +20,10 @@ export const ProtectedRoute = (): JSX.Element => {
 
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
+  }
+
+  if (user?.mustChangePassword) {
+    return <ChangePasswordPage />;
   }
 
   return <Outlet />;

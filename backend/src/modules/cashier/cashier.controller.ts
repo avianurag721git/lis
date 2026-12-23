@@ -5,6 +5,9 @@ import { HTTP_STATUS } from "../../common/constants/httpStatus";
 import { UserRole } from "../auth/auth.types";
 import { cashierService } from "./cashier.service";
 import { routeParam } from "../../common/http/routeParam";
+import { auditService } from "../audit/audit.service";
+import { cashierRefundsService } from "./cashierRefunds.service";
+import type { RefundMethod } from "./cashier.types";
 
 const ok = <T>(res: Response, data: T, status: number = HTTP_STATUS.OK): void => {
   res.status(status).json({ success: true, data });
@@ -37,6 +40,54 @@ export const getCashierBill = async (req: Request, res: Response, next: NextFunc
     if (!req.tenantId) throw new AppError("Tenant required", HTTP_STATUS.BAD_REQUEST, "TENANT_REQUIRED");
     const bill = await cashierService.getBill(req.tenantId, routeParam(req.params.orderId)!);
     ok(res, { bill });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const listCashierRefunds = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    if (!req.tenantId) throw new AppError("Tenant required", HTTP_STATUS.BAD_REQUEST, "TENANT_REQUIRED");
+    const q = req.query as { status?: string; orderId?: string };
+    const status = q.status === "PENDING" || q.status === "COMPLETED" || q.status === "REJECTED" ? q.status : undefined;
+    const refunds = await cashierRefundsService.list(req.tenantId, {
+      ...(status ? { status } : {}),
+      ...(q.orderId && /^[0-9a-f-]{36}$/i.test(q.orderId) ? { orderId: q.orderId } : {})
+    });
+    ok(res, { refunds });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const completeCashierRefund = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    if (!req.tenantId || !req.authUser?.userId) {
+      throw new AppError("Auth/tenant required", HTTP_STATUS.BAD_REQUEST, "CONTEXT_REQUIRED");
+    }
+    const body = req.body as { method: RefundMethod; disbursementReference?: string | null };
+    const result = await cashierRefundsService.complete(req.tenantId, req.authUser.userId, routeParam(req.params.refundId)!, {
+      method: body.method,
+      disbursementReference: body.disbursementReference ?? null
+    });
+    ok(res, result);
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const rejectCashierRefund = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    if (!req.tenantId || !req.authUser?.userId) {
+      throw new AppError("Auth/tenant required", HTTP_STATUS.BAD_REQUEST, "CONTEXT_REQUIRED");
+    }
+    const refund = await cashierRefundsService.reject(
+      req.tenantId,
+      req.authUser.userId,
+      routeParam(req.params.refundId)!,
+      String((req.body as { reason: string }).reason).trim()
+    );
+    ok(res, { refund });
   } catch (err) {
     next(err);
   }
@@ -83,13 +134,24 @@ export const collectCashierPayment = async (req: Request, res: Response, next: N
     if (!req.tenantId || !req.authUser?.userId) {
       throw new AppError("Auth/tenant required", HTTP_STATUS.BAD_REQUEST, "CONTEXT_REQUIRED");
     }
+    const orderId = routeParam(req.params.orderId)!;
     const result = await cashierService.collectPayment(
       req.tenantId,
       req.authUser.userId,
       roleOf(req),
-      { ...req.body, orderId: routeParam(req.params.orderId)! },
+      { ...req.body, orderId },
       { idempotencyKey: idempotencyKeyOf(req) }
     );
+    if (!result.replayed) {
+      auditService.log({
+        userId: req.authUser.userId,
+        tenantId: req.tenantId,
+        action: "PAYMENT_ADDED",
+        entity: "cashier_payment",
+        entityId: result.payment.id,
+        metadata: { orderId, amountMinor: result.payment.amountMinor, method: result.payment.method }
+      });
+    }
     ok(res, result);
   } catch (err) {
     next(err);

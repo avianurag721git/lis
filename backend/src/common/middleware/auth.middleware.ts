@@ -7,6 +7,8 @@ import { resolveEffectivePermissions, normalizeRole } from "../../modules/auth/p
 
 export const PLATFORM_TENANT_ID = "platform";
 
+const PASSWORD_CHANGE_ALLOWED_PATHS = ["/auth/me", "/auth/change-password", "/auth/logout"];
+
 /**
  * Verifies the Bearer access token, then loads the user from the authoritative store.
  * Role and permissions come from the stored user, never from the token alone, and a
@@ -31,6 +33,16 @@ export const authenticate = (req: Request, _res: Response, next: NextFunction): 
       const stored = await resolveUserById(decoded.sub);
       if (!stored || stored.tenantId !== decoded.tenantId) {
         throw new AppError("Invalid or expired token", HTTP_STATUS.UNAUTHORIZED, "INVALID_TOKEN");
+      }
+      if (!stored.isActive) {
+        throw new AppError("Account deactivated", HTTP_STATUS.UNAUTHORIZED, "ACCOUNT_DISABLED");
+      }
+      if (stored.mustChangePassword && !PASSWORD_CHANGE_ALLOWED_PATHS.some((p) => req.originalUrl.split("?")[0]?.endsWith(p))) {
+        throw new AppError(
+          "Change your temporary password before continuing",
+          HTTP_STATUS.FORBIDDEN,
+          "PASSWORD_CHANGE_REQUIRED"
+        );
       }
 
       const role = stored.role;

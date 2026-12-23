@@ -200,5 +200,13 @@ export const saasAdminApi = {
       tenant: { id: string; name: string; subdomain: string; loginUrl: string };
       user?: { id: string; email: string; name: string; role: string };
     };
+  },
+
+  async trialOnboard(payload: OnboardPayload) {
+    const { data } = await httpClient.post("/saas-admin/trial-onboard", payload);
+    return data as {
+      tenant: { id: string; name: string; subdomain: string; loginUrl: string };
+      user?: { id: string; email: string; name: string; role: string };
+    };
   }
 };

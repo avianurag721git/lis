@@ -20,6 +20,9 @@ import {
   findAuthUserByIdInDatabase,
   insertAuthUserIfAbsent,
   loadAuthUsersFromDatabase,
+  revokeAllRefreshSessionsInDatabase,
+  setAuthUserActiveInDatabase,
+  updateAuthUserPasswordInDatabase,
   upsertAuthUserInDatabase
 } from "./auth.userStore";
 
@@ -191,7 +194,9 @@ const toPublicUser = (user: User): PublicUser => {
     role: user.role,
     customPermissions: user.customPermissions,
     effectivePermissions,
-    createdAt: user.createdAt
+    createdAt: user.createdAt,
+    isActive: user.isActive,
+    mustChangePassword: user.mustChangePassword
   };
 };
 
@@ -262,7 +267,9 @@ export const getUserIdByEmail = async (tenantId: string, email: string): Promise
   (await findUserByEmail(tenantId, email))?.id;
 
 /** Creates an account without issuing a session (used by platform provisioning). */
-export const createUserAccount = async (input: RegisterInput): Promise<PublicUser> => {
+export const createUserAccount = async (
+  input: RegisterInput & { mustChangePassword?: boolean }
+): Promise<PublicUser> => {
   const normalizedEmail = input.email.trim().toLowerCase();
   const passwordHash = await bcrypt.hash(input.password, 12);
   const user: User = {
@@ -274,7 +281,9 @@ export const createUserAccount = async (input: RegisterInput): Promise<PublicUse
     role: input.role,
     customPermissions: defaultPermissionsForRole(input.role),
     refreshTokenHash: null,
-    createdAt: new Date().toISOString()
+    createdAt: new Date().toISOString(),
+    isActive: true,
+    mustChangePassword: input.mustChangePassword === true
   };
   const inserted = await insertUser(user);
   if (!inserted) {
@@ -300,6 +309,13 @@ export const loginUser = async (input: LoginInput): Promise<AuthResult> => {
   const passwordMatches = await bcrypt.compare(input.password, user?.passwordHash ?? DUMMY_HASH);
   if (!user || !passwordMatches) {
     throw new AppError("Invalid credentials", HTTP_STATUS.UNAUTHORIZED, "INVALID_CREDENTIALS");
+  }
+  if (!user.isActive) {
+    throw new AppError(
+      "This account has been deactivated. Contact your laboratory administrator.",
+      HTTP_STATUS.FORBIDDEN,
+      "ACCOUNT_DISABLED"
+    );
   }
   const tokens = await issueSession(user);
   return { user: toPublicUser(user), ...tokens };
@@ -331,7 +347,82 @@ export const refreshAccessToken = async (refreshToken: string): Promise<AuthToke
   if (!user || user.tenantId !== decoded.tenantId) {
     throw new AppError("Refresh token not recognized", HTTP_STATUS.UNAUTHORIZED, "REFRESH_TOKEN_REVOKED");
   }
+  if (!user.isActive) {
+    throw new AppError("Account deactivated", HTTP_STATUS.UNAUTHORIZED, "ACCOUNT_DISABLED");
+  }
   return issueSession(user);
+};
+
+/** Self-service password change; clears the forced-change flag, ends every session and starts a new one. */
+export const changeOwnPassword = async (
+  userId: string,
+  currentPassword: string,
+  newPassword: string
+): Promise<AuthResult> => {
+  const user = await resolveUserById(userId);
+  if (!user) {
+    throw new AppError("User not found", HTTP_STATUS.NOT_FOUND, "USER_NOT_FOUND");
+  }
+  if (!(await bcrypt.compare(currentPassword, user.passwordHash))) {
+    throw new AppError("Current password is incorrect", HTTP_STATUS.BAD_REQUEST, "INVALID_CURRENT_PASSWORD");
+  }
+  if (await bcrypt.compare(newPassword, user.passwordHash)) {
+    throw new AppError("Choose a password different from the current one", HTTP_STATUS.BAD_REQUEST, "PASSWORD_REUSED");
+  }
+  const passwordHash = await bcrypt.hash(newPassword, 12);
+  await updateAuthUserPasswordInDatabase(user.id, passwordHash, false);
+  await revokeAllRefreshSessionsInDatabase(user.id);
+  user.passwordHash = passwordHash;
+  user.mustChangePassword = false;
+  cacheUser(user);
+  const tokens = await issueSession(user);
+  return { user: toPublicUser(user), ...tokens };
+};
+
+/** Admin-initiated reset: stores a hash of the temporary password and forces a change at next sign-in. */
+export const resetUserPasswordToTemporary = async (userId: string, temporaryPassword: string): Promise<void> => {
+  const user = await resolveUserById(userId);
+  if (!user) {
+    throw new AppError("User not found", HTTP_STATUS.NOT_FOUND, "USER_NOT_FOUND");
+  }
+  const passwordHash = await bcrypt.hash(temporaryPassword, 12);
+  await updateAuthUserPasswordInDatabase(user.id, passwordHash, true);
+  await revokeAllRefreshSessionsInDatabase(user.id);
+  user.passwordHash = passwordHash;
+  user.mustChangePassword = true;
+  cacheUser(user);
+};
+
+export const setUserActive = async (userId: string, tenantId: string, active: boolean, actorUserId: string): Promise<PublicUser> => {
+  const user = await resolveUserById(userId);
+  if (!user || user.tenantId !== tenantId) {
+    throw new AppError("User not found", HTTP_STATUS.NOT_FOUND, "USER_NOT_FOUND");
+  }
+  await setAuthUserActiveInDatabase(userId, tenantId, active, actorUserId);
+  user.isActive = active;
+  cacheUser(user);
+  return toPublicUser(user);
+};
+
+/** Updates name and/or role. A role change resets permissions to that role's defaults. */
+export const updateUserProfile = async (
+  userId: string,
+  tenantId: string,
+  input: { name?: string; role?: RegisterRole }
+): Promise<{ user: PublicUser; roleChanged: boolean }> => {
+  const user = await resolveUserById(userId);
+  if (!user || user.tenantId !== tenantId) {
+    throw new AppError("User not found", HTTP_STATUS.NOT_FOUND, "USER_NOT_FOUND");
+  }
+  const roleChanged = input.role !== undefined && normalizeRole(input.role) !== normalizeRole(user.role);
+  if (input.name?.trim()) user.name = input.name.trim();
+  if (roleChanged && input.role) {
+    user.role = input.role;
+    user.customPermissions = defaultPermissionsForRole(input.role);
+  }
+  await upsertAuthUserInDatabase(user);
+  cacheUser(user);
+  return { user: toPublicUser(user), roleChanged };
 };
 
 export const logoutUser = async (
@@ -408,7 +499,9 @@ export const upsertSeedUser = async (
     role: input.role,
     customPermissions: defaultPermissionsForRole(input.role),
     refreshTokenHash: null,
-    createdAt: new Date().toISOString()
+    createdAt: new Date().toISOString(),
+    isActive: true,
+    mustChangePassword: false
   };
   await insertUser(user);
   return toPublicUser(user);

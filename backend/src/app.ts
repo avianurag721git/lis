@@ -21,6 +21,7 @@ import { paymentRouter, paymentWebhookRouter } from "./modules/payment/interface
 import { refundRouter } from "./modules/payment/interfaces/http/refund.routes";
 import { reportRouter } from "./modules/report/report.routes";
 import { catalogRouter } from "./modules/catalog/catalog.routes";
+import { reportTemplatesRouter } from "./modules/report-templates/reportTemplates.routes";
 import { saasAdminRouter } from "./modules/saas-admin/saasAdmin.routes";
 import { tenantRouter } from "./modules/tenant/tenant.routes";
 import { usersRouter } from "./modules/users/users.routes";
@@ -38,6 +39,7 @@ import { aiPathologistRouter } from "./modules/ai-pathologist/aiPathologist.rout
 import { hl7AstmRouter } from "./modules/hl7-astm";
 import { verifyOrderReport } from "./modules/pdf-engine/nablReports.controller";
 import { validate } from "./common/middleware/validate.middleware";
+import { reportDownloadRateLimiter } from "./common/middleware/rateLimit.middleware";
 import { z } from "zod";
 import { whatsappRouter, whatsappWebhookRouter } from "./modules/whatsapp/whatsapp.routes";
 import { logisticsRouter, logisticsPublicRouter } from "./modules/logistics/logistics.routes";
@@ -144,6 +146,7 @@ app.use("/reports", reportRouter);
 app.use("/api/reports", nablReportsRouter);
 app.get(
   "/verify/:orderId",
+  reportDownloadRateLimiter,
   validate(
     z.object({
       params: z.object({ orderId: z.string().uuid() })
@@ -158,6 +161,7 @@ app.use("/api/logistics", logisticsRouter);
 app.use("/api/ocr", ocrRouter);
 app.use("/api/kiosk", kioskRouter);
 app.use("/catalog", catalogRouter);
+app.use("/report-templates", reportTemplatesRouter);
 app.use("/patients", patientsRouter);
 app.use("/orders", ordersRouter);
 app.use("/samples", samplesRouter);

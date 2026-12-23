@@ -71,7 +71,7 @@ export const buildHl7Ack = (originalMsh: string, ackCode: "AA" | "AE" = "AA"): s
   const fields = originalMsh.split("|");
   const sendingApp = fields[2] ?? "";
   const sendingFac = fields[3] ?? "";
-  const receivingApp = fields[4] ?? "DiagLab";
+  const receivingApp = fields[4] ?? "LIS";
   const receivingFac = fields[5] ?? "";
   const controlId = fields[9] ?? String(Date.now());
   const ts = new Date().toISOString().replace(/[-:TZ.]/g, "").slice(0, 14);

@@ -49,7 +49,10 @@ export type PendingLabResultRow = {
   patientUhid: string;
   patientPhone: string | null;
   patientGender: "MALE" | "FEMALE" | "OTHER" | null;
+  /** Completed whole years (never fractional). */
   patientAgeYears: number | null;
+  /** Clinical display, e.g. "41Y", "8M", "12D". */
+  patientAgeCompact: string | null;
   patientDob: string | null;
   testId: string;
   testName: string;
@@ -67,6 +70,8 @@ export type PendingLabResultRow = {
   pathologistName: string | null;
   pathologistLicense: string | null;
   pathologistSignatureUrl: string | null;
+  /** Pathologist who verified (signed) this result; the only identity a report may print as signer. */
+  pathologistUserId: string | null;
   approvedByUserId: string | null;
   entries: LabResultEntryDto[];
 };

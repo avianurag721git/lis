@@ -84,7 +84,10 @@ export type PublicTenantBranding = {
   name: string;
   subdomain: string;
   brandingName: string;
-  branding: TenantBranding;
+  branding: Pick<
+    TenantBranding,
+    "logoUrl" | "primaryColor" | "secondaryColor" | "tagline" | "labHeaderAddress" | "nablRegNo"
+  >;
 };
 
 export const defaultBranding = (): TenantBranding => ({
@@ -101,7 +104,7 @@ export const defaultBranding = (): TenantBranding => ({
   website: "",
   showNablBadge: true,
   showNabhBadge: false,
-  accreditationLine: "NABL Accredited · ISO 15189:2022 Compliant",
+  accreditationLine: "",
   processedAtLabel: "",
   reportDisclaimer:
     "This is a computer Generated medical diagnostic report that has been validated by Authorized medical practitioner/Doctor, the report does not need physical signature.",
@@ -110,7 +113,7 @@ export const defaultBranding = (): TenantBranding => ({
 
 export const defaultFinance = (): TenantFinance => ({
   defaultGstPercent: 18,
-  labGstin: "27AABCT1332L000",
+  labGstin: "",
   currencyCode: "INR",
   invoicePrefix: "INV",
   placeOfSupply: ""

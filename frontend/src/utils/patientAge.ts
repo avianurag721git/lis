@@ -48,10 +48,37 @@ export const ageDaysFromUnit = (value: number, unit: AgeUnit): number => {
   return Math.round(value * DAYS_PER_YEAR);
 };
 
+/** Mirrors backend `yearsFromAgeDays`: the half-day offset undoes `round(Y × 365.25)` exactly. */
+export const yearsFromAgeDays = (ageDays: number): number => Math.floor((ageDays + 0.5) / DAYS_PER_YEAR);
+
 export const displayPartsFromAgeDays = (ageDays: number): { value: number; unit: AgeUnit } => {
   if (ageDays < NEONATE_DAYS) return { value: Math.max(0, ageDays), unit: "DAYS" };
   if (ageDays < INFANT_DAYS) return { value: Math.max(1, Math.round(ageDays / DAYS_PER_MONTH)), unit: "MONTHS" };
-  return { value: Math.max(1, Math.floor(ageDays / DAYS_PER_YEAR)), unit: "YEARS" };
+  return { value: Math.max(1, yearsFromAgeDays(ageDays)), unit: "YEARS" };
+};
+
+/** Completed calendar years (29 Feb birthdays complete on 1 Mar in common years). */
+export const completedYears = (dob: Date, asOf: Date): number => {
+  let years = asOf.getFullYear() - dob.getFullYear();
+  if (asOf.getMonth() < dob.getMonth() || (asOf.getMonth() === dob.getMonth() && asOf.getDate() < dob.getDate())) {
+    years -= 1;
+  }
+  return years;
+};
+
+const completedMonths = (dob: Date, asOf: Date): number => {
+  let months = (asOf.getFullYear() - dob.getFullYear()) * 12 + (asOf.getMonth() - dob.getMonth());
+  if (asOf.getDate() < dob.getDate()) months -= 1;
+  return months;
+};
+
+/** Calendar display for a known date of birth; mirrors backend `displayPartsFromDob`. */
+export const displayPartsFromDob = (dob: Date, asOf: Date): { value: number; unit: AgeUnit } => {
+  const days = daysBetweenLocal(dob, asOf);
+  if (days < NEONATE_DAYS) return { value: Math.max(0, days), unit: "DAYS" };
+  const years = completedYears(dob, asOf);
+  if (years < 2) return { value: Math.max(1, completedMonths(dob, asOf)), unit: "MONTHS" };
+  return { value: years, unit: "YEARS" };
 };
 
 const unitLabel = (value: number, unit: AgeUnit, compact: boolean): string => {
@@ -87,7 +114,10 @@ export const formatPatientAge = (patient: PatientAgeFields | null | undefined, c
   if (!compact && patient.ageDisplay) return patient.ageDisplay;
   if (patient.dateOfBirth) {
     const dob = parseIsoDate(patient.dateOfBirth);
-    if (dob) return formatAgeFromDays(daysBetweenLocal(dob, new Date()), compact);
+    if (dob && daysBetweenLocal(dob, new Date()) >= 0) {
+      const parts = displayPartsFromDob(dob, new Date());
+      return unitLabel(parts.value, parts.unit, compact);
+    }
   }
   if (patient.ageDays != null) return formatAgeFromDays(patient.ageDays, compact);
   if (patient.ageValue != null && patient.ageUnit) {
@@ -100,7 +130,6 @@ export const formatPatientAge = (patient: PatientAgeFields | null | undefined, c
 export const ageFromDateOfBirth = (isoDate: string, asOf = new Date()): { value: number; unit: AgeUnit } | null => {
   const dob = parseIsoDate(isoDate);
   if (!dob) return null;
-  const days = daysBetweenLocal(dob, asOf);
-  if (days < 0) return null;
-  return displayPartsFromAgeDays(days);
+  if (daysBetweenLocal(dob, asOf) < 0) return null;
+  return displayPartsFromDob(dob, asOf);
 };

@@ -154,7 +154,7 @@ export const CommandPalette = ({ open, onOpenChange }: Props): JSX.Element | nul
                 <Activity size={12} /> Live search
               </span>
               <span className="flex items-center gap-1">
-                <Stethoscope size={12} /> DiagLab LIS
+                <Stethoscope size={12} /> LIS
               </span>
             </span>
             <span>

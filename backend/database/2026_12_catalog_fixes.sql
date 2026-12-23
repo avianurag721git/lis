@@ -102,3 +102,14 @@ UPDATE parameters
 SET formula_alias = 'LDL'
 WHERE (formula_alias IS NULL OR TRIM(formula_alias) = '')
   AND LOWER(name) IN ('ldl', 'ldl cholesterol');
+
+-- A Cockcroft-Gault formula that hard-codes age and weight (for example "(140 - 40) * 70")
+-- reports the same eGFR for every patient. Replace only that unsafe pattern with CKD-EPI 2021,
+-- which uses the patient's age, sex, and creatinine.
+UPDATE parameters
+SET formula = 'if(AGE < 18 || (SEX != ''M'' && SEX != ''F'') || Creatinine <= 0, null, 142 * pow(min(Creatinine / if(SEX == ''F'', 0.7, 0.9), 1), if(SEX == ''F'', -0.241, -0.302)) * pow(max(Creatinine / if(SEX == ''F'', 0.7, 0.9), 1), -1.200) * pow(0.9938, AGE) * if(SEX == ''F'', 1.012, 1))',
+    formula_alias = COALESCE(NULLIF(TRIM(formula_alias), ''), 'eGFR'),
+    input_type = 'FORMULA',
+    updated_at = NOW()
+WHERE LOWER(name) = 'egfr'
+  AND formula ~ '\(140 - [0-9]+\)';

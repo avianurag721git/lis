@@ -69,7 +69,7 @@ export const BILLING_HARDENING_DDL: readonly string[] = [
      order_id UUID NOT NULL,
      amount_minor BIGINT NOT NULL CHECK (amount_minor > 0),
      reason TEXT NOT NULL,
-     status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'COMPLETED')),
+     status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'COMPLETED', 'REJECTED')),
      created_by_user_id TEXT NOT NULL,
      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
    )`,

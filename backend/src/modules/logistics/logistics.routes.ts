@@ -2,6 +2,7 @@ import { Router } from "express";
 import { authenticate } from "../../common/middleware/auth.middleware";
 import { requirePermission } from "../../common/middleware/permission.middleware";
 import { requireTenant } from "../../common/middleware/tenant.middleware";
+import { publicTrackRateLimiter } from "../../common/middleware/rateLimit.middleware";
 import {
   bookingIdParamSchema,
   completeTrip,
@@ -42,6 +43,6 @@ logisticsRouter.get(
   getTripByOrder
 );
 
-logisticsPublicRouter.get("/track/:bookingId", bookingIdParamSchema, getPublicTrack);
+logisticsPublicRouter.get("/track/:bookingId", publicTrackRateLimiter, bookingIdParamSchema, getPublicTrack);
 
 export { logisticsRouter, logisticsPublicRouter };

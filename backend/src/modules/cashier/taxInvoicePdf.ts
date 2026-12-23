@@ -76,7 +76,9 @@ const drawBrandedHeader = (
     .fontSize(8)
     .fillColor("#334155")
     .text(address, PAGE.left, 96, { width: PAGE.width, align: "center" });
-  doc.text(`GSTIN: ${labGstin}`, PAGE.left, doc.y + 2, { width: PAGE.width, align: "center" });
+  if (labGstin.trim()) {
+    doc.text(`GSTIN: ${labGstin.trim()}`, PAGE.left, doc.y + 2, { width: PAGE.width, align: "center" });
+  }
 
   doc.moveDown(0.35);
   doc

@@ -330,7 +330,7 @@ export const PathologistReviewQueue = (): JSX.Element => {
                     {selected.patientName} ({selected.patientUhid})
                   </strong>
                   <br />
-                  {selected.patientAgeYears ?? "—"}Y / {selected.patientGender ?? "—"}
+                  {selected.patientAgeCompact ?? (selected.patientAgeYears != null ? `${selected.patientAgeYears}Y` : "—")} / {selected.patientGender ?? "—"}
                   <br />
                   <span className="text-muted">
                     {selected.orderNumber} · Ref: {selected.referredDoctor ?? "Self"}

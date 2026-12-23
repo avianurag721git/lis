@@ -1,0 +1,32 @@
+NABL UAT Brand mxzuy8fiAccurate | Caring | Instant
+NABL Accredited · ISO 15189:2022 Compliant
+Name: UAT Patient mxzuy8fi
+Patient ID: UHID-000001
+Ref By: Self / Direct
+Reported: 23-12-2026 14:09
+Lab ID: ORD-20261223-0001
+Collected: 23-12-2026 13:57
+Sample Quality: Adequate
+Age/Gender: 40 Y ears / MALE
+Status: Final
+Received: 23-12-2026 13:57
+Phone: 9713729070
+UAT CHEMISTRY MXZUY8FI
+UAT GLUCOSE MXZUY8FI
+Specimen: BLOOD    Method: IFCC (AMP buffer)
+Parameter Result Unit Biological Ref. Interval Method
+ALP 92 U/L 44 - 147 IFCC (AMP buffer)
+UAT Glucose Fasting mxzuy8fi 92 mg/dL 70 - 110
+------------------ End Of Report ------------------
+Scan QR to verify report authenticity
+Do not trust a report without a valid QR check.
+Verify online · localhost:5173
+[Verified by Lab Tech]
+Medical Lab Tech
+(DMLT, BMLT)
+MD Pathologist
+Dr UAT Pathologist mxzuy8fi (UAT -LIC-MXZUY8FI)
+e-Signature on file
+Processed At: UAT Brand mxzuy8fi Dr UAT Pathologist mxzuy8fi (UAT -LIC-MXZUY8FI) Page 1 of 1
+H-High   L- Low
+This is a computer Generated medical diagnostic report that has been validated by Authorized medical practitioner/Doctor, the report does not need physical signature.

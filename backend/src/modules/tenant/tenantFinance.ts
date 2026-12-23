@@ -9,3 +9,12 @@ export const resolveTenantDefaultGst = async (tenantId: string): Promise<number>
     return defaultFinance().defaultGstPercent;
   }
 };
+
+/** GSTIN snapshot for a new invoice; blank when the tenant has not configured one. */
+export const resolveTenantLabGstin = async (tenantId: string): Promise<string> => {
+  try {
+    return await saasTenantRepository.getLabGstin(tenantId);
+  } catch {
+    return "";
+  }
+};

@@ -12,6 +12,7 @@ import {
 import { AgeUnit, ageResolveErrorCode, coerceIsoDate, resolvePatientAge } from "../../common/age/patientAge";
 import { NationalIdType, Patient, PatientGender, UpsertPatientInput } from "./patients.types";
 import { allocateCounter, isUniqueViolation, maxNumericSuffix } from "../billing/sequence";
+import { decidePhoneMatch } from "./patientIdentity";
 
 const ensurePg = (): void => {
   if (!env.databaseUrl) {
@@ -196,9 +197,24 @@ export const patientsRepository = {
       if (byId.rows[0]) return { patient: mapRow(byId.rows[0]), created: false };
     }
 
-    const existing = await this.findByMobileOrUhid(tenantId, mobile, requestedUhid);
-    if (existing) {
-      return { patient: existing, created: false };
+    if (requestedUhid) {
+      const byUhid = await this.findByMobileOrUhid(tenantId, null, requestedUhid);
+      if (byUhid) return { patient: byUhid, created: false };
+    }
+
+    if (mobile) {
+      const byPhone = await this.findByMobileOrUhid(tenantId, mobile, null);
+      if (byPhone) {
+        const decision = decidePhoneMatch({ existingName: byPhone.name, requestedName: input.name ?? null });
+        if (decision === "conflict") {
+          throw new AppError(
+            `This mobile number is already registered to ${byPhone.name} (${byPhone.uhid || byPhone.patientCode}). Select that patient or use a different identifier. A shared phone number is not enough to merge records.`,
+            HTTP_STATUS.CONFLICT,
+            "PATIENT_IDENTITY_CONFLICT"
+          );
+        }
+        return { patient: byPhone, created: false };
+      }
     }
 
     if (!input.name?.trim()) {

@@ -138,7 +138,7 @@ export const env = {
   whatsappDefaultTenantId: process.env.WHATSAPP_DEFAULT_TENANT_ID ?? process.env.AUTH_SEED_TENANT_ID ?? "demo",
   whatsappApiVersion: process.env.WHATSAPP_API_VERSION ?? "v21.0",
   /** BYOD kiosk UPI VPA for QR/deep links */
-  kioskUpiVpa: process.env.KIOSK_UPI_VPA ?? "diaglab@upi",
+  kioskUpiVpa: process.env.KIOSK_UPI_VPA ?? "",
   /** Public smart report magic link base e.g. https://yourlab.com/r */
   publicSmartReportBaseUrl: process.env.PUBLIC_SMART_REPORT_BASE_URL ?? "http://localhost:5173/r"
 } as const;

@@ -1,6 +1,7 @@
 import { logger } from "../../common/logger/logger";
 import { auditRepository } from "./audit.repository";
 import { AuditAction, AuditLog } from "./audit.types";
+import { sanitizeAuditMetadata } from "./auditSanitize";
 
 type AuditInput = {
   userId: string | null;
@@ -23,24 +24,7 @@ type ListInput = {
   limit: number;
 };
 
-/** Any key that looks like a credential, secret or identifier is dropped before it is stored. */
-const SENSITIVE_KEY = /pass(word|wd)?|secret|token|authorization|cookie|pin|passcode|aadhaar|ssn|signature|licen[cs]e/i;
-
-const sanitizeObject = (value: unknown): unknown => {
-  if (Array.isArray(value)) {
-    return value.map(sanitizeObject);
-  }
-  if (value && typeof value === "object") {
-    return Object.entries(value as Record<string, unknown>).reduce<Record<string, unknown>>((acc, [key, val]) => {
-      if (SENSITIVE_KEY.test(key)) {
-        return acc;
-      }
-      acc[key] = sanitizeObject(val);
-      return acc;
-    }, {});
-  }
-  return value;
-};
+const sanitizeObject = sanitizeAuditMetadata;
 
 /** Map audit action to the appropriate pino log level. */
 const auditLogLevel = (action: AuditAction): "info" | "warn" | "error" => {

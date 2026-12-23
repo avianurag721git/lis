@@ -18,6 +18,7 @@ import {
 } from "../lab-results/formula.engine";
 import { AppError } from "../../common/errors/AppError";
 import { HTTP_STATUS } from "../../common/constants/httpStatus";
+import { auditService } from "../audit/audit.service";
 import { cloneParameter, detachParameterForTest, listOtherTestsSharingParameters } from "./parameterDecoupling";
 
 const ensurePg = (): void => {
@@ -39,7 +40,9 @@ const mapTestRow = (r: Record<string, unknown>): Test => ({
   code: (r.code as string | null) ?? null,
   priceMinor: Number(r.price_minor ?? 0),
   sampleType: (r.sample_type as string) ?? "BLOOD",
-  tubeColor: (r.tube_color as string) ?? "PURPLE"
+  tubeColor: (r.tube_color as string) ?? "PURPLE",
+  isActive: r.is_active !== false,
+  turnaroundHours: r.turnaround_hours == null ? null : Number(r.turnaround_hours)
 });
 
 const mapParameterRow = (r: Record<string, unknown>): ParameterDetail => ({
@@ -233,7 +236,7 @@ export const catalogRepository = {
   async listTestsForDepartment(tenantId: string, departmentId: string): Promise<Test[]> {
     ensurePg();
     const result = await db.query(
-      `SELECT id, department_id, name, code, price_minor, sample_type, tube_color
+      `SELECT id, department_id, name, code, price_minor, sample_type, tube_color, is_active, turnaround_hours
        FROM tests
        WHERE tenant_id = $1 AND department_id = $2
        ORDER BY name ASC`,
@@ -251,26 +254,59 @@ export const catalogRepository = {
       priceMinor?: number;
       sampleType?: string;
       tubeColor?: string;
-    }
+      turnaroundHours?: number | null;
+    },
+    actorUserId: string
   ): Promise<Test> {
     ensurePg();
-    // H11: Verify department belongs to tenant
     await assertDepartmentOwned(tenantId, input.departmentId);
     const id = randomUUID();
     const cleaned = input.name.trim();
-    const code = input.code?.trim() ? input.code.trim() : null;
+    const code = input.code?.trim() ? input.code.trim().toUpperCase() : null;
     const priceMinor = input.priceMinor ?? 0;
     const sampleType = input.sampleType?.trim() || "BLOOD";
     const tubeColor = input.tubeColor?.trim() || "PURPLE";
-    // L4: Do NOT overwrite code on conflict
-    const result = await db.query(
-      `INSERT INTO tests (id, tenant_id, department_id, name, code, price_minor, sample_type, tube_color)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-       ON CONFLICT (tenant_id, department_id, name) DO UPDATE SET updated_at = NOW()
-       RETURNING id, department_id, name, code, price_minor, sample_type, tube_color`,
-      [id, tenantId, input.departmentId, cleaned, code, priceMinor, sampleType, tubeColor]
+    const duplicate = await db.query(
+      `SELECT name, code FROM tests
+       WHERE tenant_id = $1 AND ((department_id = $2 AND lower(name) = lower($3)) OR ($4::text IS NOT NULL AND upper(code) = $4))
+       LIMIT 1`,
+      [tenantId, input.departmentId, cleaned, code]
     );
-    return mapTestRow(result.rows[0]);
+    if (duplicate.rows[0]) {
+      const clash = duplicate.rows[0] as { name: string; code: string | null };
+      throw new AppError(
+        code && clash.code?.toUpperCase() === code
+          ? `Test code ${code} is already used by "${clash.name}"`
+          : `A test named "${clash.name}" already exists in this department`,
+        HTTP_STATUS.CONFLICT,
+        "TEST_EXISTS"
+      );
+    }
+    const created = await db.transaction(async (client) => {
+      const result = await client.query(
+        `INSERT INTO tests (id, tenant_id, department_id, name, code, price_minor, sample_type, tube_color, is_active, turnaround_hours)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE,$9)
+         RETURNING id, department_id, name, code, price_minor, sample_type, tube_color, is_active, turnaround_hours`,
+        [id, tenantId, input.departmentId, cleaned, code, priceMinor, sampleType, tubeColor, input.turnaroundHours ?? null]
+      );
+      if (priceMinor > 0) {
+        await client.query(
+          `INSERT INTO catalog_price_history (id, tenant_id, item_type, item_id, old_price_minor, new_price_minor, reason, changed_by_user_id)
+           VALUES ($1,$2,'TEST',$3,NULL,$4,'Initial price',$5)`,
+          [randomUUID(), tenantId, id, priceMinor, actorUserId]
+        );
+      }
+      return mapTestRow(result.rows[0]);
+    });
+    auditService.log({
+      userId: actorUserId,
+      tenantId,
+      action: "CREATE",
+      entity: "CatalogTest",
+      entityId: id,
+      metadata: { name: created.name, code: created.code, priceMinor: created.priceMinor, departmentId: created.departmentId }
+    });
+    return created;
   },
 
   async updateTest(
@@ -282,32 +318,145 @@ export const catalogRepository = {
       priceMinor: number;
       sampleType: string;
       tubeColor: string;
-    }>
+      isActive: boolean;
+      turnaroundHours: number | null;
+      priceChangeReason: string;
+    }>,
+    actorUserId: string
   ): Promise<Test> {
     ensurePg();
     await assertTestOwned(tenantId, testId);
-    const existingRes = await db.query(
-      `SELECT id, department_id, name, code, price_minor, sample_type, tube_color
-       FROM tests WHERE tenant_id = $1 AND id = $2 LIMIT 1`,
-      [tenantId, testId]
-    );
-    const cur = mapTestRow(existingRes.rows[0]);
-    const result = await db.query(
-      `UPDATE tests
-       SET name = $3, code = $4, price_minor = $5, sample_type = $6, tube_color = $7, updated_at = NOW()
-       WHERE tenant_id = $1 AND id = $2
-       RETURNING id, department_id, name, code, price_minor, sample_type, tube_color`,
-      [
+    const updated = await db.transaction(async (client) => {
+      const existingRes = await client.query(
+        `SELECT id, department_id, name, code, price_minor, sample_type, tube_color, is_active, turnaround_hours
+         FROM tests WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+        [tenantId, testId]
+      );
+      const cur = mapTestRow(existingRes.rows[0]);
+      const nextCode = input.code !== undefined ? input.code?.trim().toUpperCase() || null : cur.code;
+      if (nextCode && nextCode !== cur.code) {
+        const clash = await client.query(
+          `SELECT name FROM tests WHERE tenant_id = $1 AND upper(code) = $2 AND id <> $3 LIMIT 1`,
+          [tenantId, nextCode, testId]
+        );
+        if (clash.rows[0]) {
+          throw new AppError(`Test code ${nextCode} is already used by "${clash.rows[0].name}"`, HTTP_STATUS.CONFLICT, "TEST_EXISTS");
+        }
+      }
+      const nextPrice = input.priceMinor !== undefined ? input.priceMinor : cur.priceMinor;
+      if (nextPrice !== cur.priceMinor && cur.priceMinor > 0 && !input.priceChangeReason?.trim()) {
+        throw new AppError("Give a reason for changing an existing price", HTTP_STATUS.BAD_REQUEST, "PRICE_REASON_REQUIRED");
+      }
+      const result = await client.query(
+        `UPDATE tests
+         SET name = $3, code = $4, price_minor = $5, sample_type = $6, tube_color = $7,
+             is_active = $8, turnaround_hours = $9, updated_at = NOW()
+         WHERE tenant_id = $1 AND id = $2
+         RETURNING id, department_id, name, code, price_minor, sample_type, tube_color, is_active, turnaround_hours`,
+        [
+          tenantId,
+          testId,
+          input.name?.trim() || cur.name,
+          nextCode,
+          nextPrice,
+          input.sampleType?.trim() || cur.sampleType,
+          input.tubeColor?.trim() || cur.tubeColor,
+          input.isActive ?? cur.isActive,
+          input.turnaroundHours !== undefined ? input.turnaroundHours : cur.turnaroundHours
+        ]
+      );
+      // Order lines snapshot their price at booking, so this never alters issued bills.
+      if (nextPrice !== cur.priceMinor) {
+        await client.query(
+          `INSERT INTO catalog_price_history (id, tenant_id, item_type, item_id, old_price_minor, new_price_minor, reason, changed_by_user_id)
+           VALUES ($1,$2,'TEST',$3,$4,$5,$6,$7)`,
+          [randomUUID(), tenantId, testId, cur.priceMinor, nextPrice, input.priceChangeReason?.trim() || null, actorUserId]
+        );
+      }
+      return { before: cur, after: mapTestRow(result.rows[0]) };
+    });
+    const changes: Record<string, { from: unknown; to: unknown }> = {};
+    for (const key of ["name", "code", "priceMinor", "sampleType", "tubeColor", "isActive", "turnaroundHours"] as const) {
+      if (updated.before[key] !== updated.after[key]) changes[key] = { from: updated.before[key], to: updated.after[key] };
+    }
+    if (Object.keys(changes).length > 0) {
+      auditService.log({
+        userId: actorUserId,
         tenantId,
-        testId,
-        input.name?.trim() ?? cur.name,
-        input.code !== undefined ? (input.code?.trim() || null) : cur.code,
-        input.priceMinor !== undefined ? input.priceMinor : cur.priceMinor,
-        input.sampleType?.trim() ?? cur.sampleType,
-        input.tubeColor?.trim() ?? cur.tubeColor
-      ]
+        action: "UPDATE",
+        entity: "CatalogTest",
+        entityId: testId,
+        metadata: { changes, ...(input.priceChangeReason ? { reason: input.priceChangeReason } : {}) }
+      });
+    }
+    return updated.after;
+  },
+
+  async listAllTests(
+    tenantId: string,
+    query: { q?: string; departmentId?: string; status?: "active" | "inactive" | "all"; page: number; pageSize: number }
+  ): Promise<{ items: Array<Test & { departmentName: string; parameterCount: number }>; total: number }> {
+    ensurePg();
+    const where = ["t.tenant_id = $1"];
+    const params: unknown[] = [tenantId];
+    if (query.q?.trim()) {
+      params.push(`%${query.q.trim().toLowerCase()}%`);
+      where.push(`(lower(t.name) LIKE $${params.length} OR lower(coalesce(t.code, '')) LIKE $${params.length})`);
+    }
+    if (query.departmentId) {
+      params.push(query.departmentId);
+      where.push(`t.department_id = $${params.length}`);
+    }
+    if (query.status === "active") where.push("t.is_active");
+    if (query.status === "inactive") where.push("NOT t.is_active");
+    const whereSql = where.join(" AND ");
+    const total = Number(
+      (await db.query(`SELECT COUNT(*)::int AS c FROM tests t WHERE ${whereSql}`, params)).rows[0]?.c ?? 0
     );
-    return mapTestRow(result.rows[0]);
+    params.push(query.pageSize, (query.page - 1) * query.pageSize);
+    const rows = await db.query(
+      `SELECT t.id, t.department_id, t.name, t.code, t.price_minor, t.sample_type, t.tube_color, t.is_active,
+              t.turnaround_hours, d.name AS department_name,
+              (SELECT COUNT(*)::int FROM test_parameter_assignments a WHERE a.tenant_id = t.tenant_id AND a.test_id = t.id) AS parameter_count
+       FROM tests t JOIN departments d ON d.id = t.department_id AND d.tenant_id = t.tenant_id
+       WHERE ${whereSql}
+       ORDER BY d.name ASC, t.name ASC
+       LIMIT $${params.length - 1} OFFSET $${params.length}`,
+      params
+    );
+    return {
+      items: rows.rows.map((r: Record<string, unknown>) => ({
+        ...mapTestRow(r),
+        departmentName: String(r.department_name),
+        parameterCount: Number(r.parameter_count ?? 0)
+      })),
+      total
+    };
+  },
+
+  async listPriceHistory(
+    tenantId: string,
+    itemType: "TEST" | "PACKAGE",
+    itemId: string
+  ): Promise<Array<{ id: string; oldPriceMinor: number | null; newPriceMinor: number; reason: string | null; changedByUserId: string; changedByName: string | null; changedAt: string }>> {
+    ensurePg();
+    const rows = await db.query(
+      `SELECT h.id, h.old_price_minor, h.new_price_minor, h.reason, h.changed_by_user_id, u.name AS changed_by_name, h.changed_at
+       FROM catalog_price_history h
+       LEFT JOIN auth_users u ON u.id::text = h.changed_by_user_id AND u.tenant_id = h.tenant_id
+       WHERE h.tenant_id = $1 AND h.item_type = $2 AND h.item_id = $3
+       ORDER BY h.changed_at DESC`,
+      [tenantId, itemType, itemId]
+    );
+    return rows.rows.map((r: Record<string, unknown>) => ({
+      id: String(r.id),
+      oldPriceMinor: r.old_price_minor == null ? null : Number(r.old_price_minor),
+      newPriceMinor: Number(r.new_price_minor),
+      reason: (r.reason as string | null) ?? null,
+      changedByUserId: String(r.changed_by_user_id),
+      changedByName: (r.changed_by_name as string | null) ?? null,
+      changedAt: new Date(r.changed_at as string).toISOString()
+    }));
   },
 
   // H4: Test Packages CRUD
@@ -373,16 +522,18 @@ export const catalogRepository = {
   async updatePackage(
     tenantId: string,
     packageId: string,
-    input: { name: string; code?: string | null; priceMinor: number; testIds: string[] }
+    input: { name: string; code?: string | null; priceMinor: number; testIds: string[] },
+    actorUserId?: string
   ): Promise<TestPackage> {
     ensurePg();
     const existing = await db.query(
-      `SELECT 1 FROM test_packages WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+      `SELECT price_minor FROM test_packages WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
       [packageId, tenantId]
     );
     if (existing.rowCount === 0) {
       throw new AppError("Package not found", HTTP_STATUS.NOT_FOUND, "PACKAGE_NOT_FOUND");
     }
+    const previousPrice = Number(existing.rows[0].price_minor ?? 0);
     const uniqueTestIds = Array.from(new Set(input.testIds));
     for (const tid of uniqueTestIds) {
       await assertTestOwned(tenantId, tid);
@@ -393,6 +544,13 @@ export const catalogRepository = {
          WHERE tenant_id = $1 AND id = $2`,
         [tenantId, packageId, input.name.trim(), input.code?.trim() || null, input.priceMinor]
       );
+      if (actorUserId && previousPrice !== input.priceMinor) {
+        await client.query(
+          `INSERT INTO catalog_price_history (id, tenant_id, item_type, item_id, old_price_minor, new_price_minor, reason, changed_by_user_id)
+           VALUES ($1,$2,'PACKAGE',$3,$4,$5,NULL,$6)`,
+          [randomUUID(), tenantId, packageId, previousPrice, input.priceMinor, actorUserId]
+        );
+      }
       await client.query(`DELETE FROM test_package_items WHERE tenant_id = $1 AND package_id = $2`, [
         tenantId,
         packageId

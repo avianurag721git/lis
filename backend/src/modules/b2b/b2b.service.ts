@@ -308,7 +308,7 @@ export const b2bService = {
               COALESCE(bp.price_minor, NULLIF(t.b2b_price_minor, 0), ROUND(t.price_minor * $3::numeric / 100)) AS wholesale
        FROM tests t
        LEFT JOIN b2b_prices bp ON bp.test_id = t.id AND bp.franchisee_id = $2 AND bp.tenant_id = t.tenant_id
-       WHERE t.tenant_id = $1
+       WHERE t.tenant_id = $1 AND t.is_active
        ORDER BY t.name`,
       [tenantId, franchiseeId, pct]
     );

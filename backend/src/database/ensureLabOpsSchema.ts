@@ -156,7 +156,7 @@ const ensureCriticalPatches = async (): Promise<void> => {
        'finance',
        COALESCE(configuration->'finance', '{}'::jsonb) || jsonb_build_object(
          'defaultGstPercent', COALESCE((configuration->'finance'->>'defaultGstPercent')::numeric, 18),
-         'labGstin', COALESCE(configuration->'finance'->>'labGstin', '27AABCT1332L000'),
+         'labGstin', COALESCE(configuration->'finance'->>'labGstin', ''),
          'currencyCode', COALESCE(configuration->'finance'->>'currencyCode', 'INR'),
          'invoicePrefix', COALESCE(configuration->'finance'->>'invoicePrefix', 'INV'),
          'placeOfSupply', COALESCE(configuration->'finance'->>'placeOfSupply', '')
@@ -231,6 +231,7 @@ export const ensureLabOpsSchema = async (): Promise<void> => {
   } catch (err) {
     logger.error({ err }, "samples recollection schema failed");
   }
+  await applySqlFile("../../database/2026_12_self_service_onboarding.sql", "self_service_onboarding_2026_12");
 
   try {
     await splitSharedParameters();

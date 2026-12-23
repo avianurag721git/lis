@@ -20,7 +20,7 @@ const MAX_WHATSAPP_BOOKINGS_PER_DAY = 2;
 
 const mainMenuMessage = (): OutboundWhatsAppMessage => ({
   kind: "buttons",
-  body: "Welcome to DiagLab 🏥\nHow can we help you today?",
+  body: "Welcome 🏥\nHow can we help you today?",
   buttons: [
     { id: "download_report", title: "📄 Download Report" },
     { id: "book_home", title: "🏠 Book Collection" },

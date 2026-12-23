@@ -3,7 +3,7 @@ import { HTTP_STATUS } from "../../common/constants/httpStatus";
 import { AppError } from "../../common/errors/AppError";
 import { auditService } from "../audit/audit.service";
 import { clearRefreshTokenCookie, REFRESH_COOKIE_NAME, setRefreshTokenCookie } from "./auth.cookies";
-import { loginUser, logoutUser, refreshAccessToken, registerUser, getUserById } from "./auth.service";
+import { changeOwnPassword, loginUser, logoutUser, refreshAccessToken, registerUser, getUserById } from "./auth.service";
 
 const bearerFromReq = (req: Request): string | null => {
   const h = req.headers.authorization;
@@ -55,11 +55,14 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
     try {
       result = await loginUser({ email: req.body?.email, password: req.body?.password, tenantId: req.tenantId });
     } catch (loginError) {
-      if (loginError instanceof AppError && loginError.code === "INVALID_CREDENTIALS") {
+      if (
+        loginError instanceof AppError &&
+        (loginError.code === "INVALID_CREDENTIALS" || loginError.code === "ACCOUNT_DISABLED")
+      ) {
         auditService.log({
           userId: null,
           tenantId: req.tenantId,
-          action: "LOGIN_FAILED",
+          action: loginError.code === "ACCOUNT_DISABLED" ? "LOGIN_BLOCKED_INACTIVE" : "LOGIN_FAILED",
           entity: "User",
           entityId: null,
           metadata: { email }
@@ -121,9 +124,38 @@ export const me = async (req: Request, res: Response, next: NextFunction): Promi
             role: stored.role,
             customPermissions: stored.customPermissions,
             effectivePermissions: authUser.permissions,
-            userId: stored.id
+            userId: stored.id,
+            isActive: stored.isActive,
+            mustChangePassword: stored.mustChangePassword
           }
         : authUser
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const changePassword = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const authUser = req.authUser;
+    if (!authUser) {
+      throw new AppError("Unauthorized", HTTP_STATUS.UNAUTHORIZED, "UNAUTHORIZED");
+    }
+    const body = req.body as { currentPassword: string; newPassword: string };
+    const result = await changeOwnPassword(authUser.userId, body.currentPassword, body.newPassword);
+    await logoutUser(authUser.userId, { accessToken: bearerFromReq(req) });
+    setRefreshTokenCookie(res, result.refreshToken);
+    auditService.log({
+      userId: authUser.userId,
+      tenantId: authUser.tenantId,
+      action: "PASSWORD_CHANGED",
+      entity: "User",
+      entityId: authUser.userId
+    });
+    res.status(HTTP_STATUS.OK).json({
+      user: result.user,
+      accessToken: result.accessToken,
+      accessExpiresIn: result.accessExpiresIn
     });
   } catch (error) {
     next(error);

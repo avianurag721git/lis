@@ -19,6 +19,7 @@ import { NumberField } from "../../components/NumberField";
 import { computeDiscountMinor, computeReferralCommissionMinor, discountPercentOfSubtotal } from "../../utils/discount";
 import type { DiscountType } from "../../utils/discount";
 import { ReferralDoctorSelect } from "../orders/ReferralDoctorSelect";
+import { BillRefundsPanel, RefundsQueue } from "./BillRefundsPanel";
 import { referralDoctorsApi, SELF_DOCTOR_CODE, type ReferralDoctor } from "../orders/referralDoctors.service";
 
 const money = (minor: number): string =>
@@ -26,7 +27,7 @@ const money = (minor: number): string =>
 
 const emptyTender = (): TenderLine => ({ amountRupees: 0, method: "CASH" });
 
-type DeskMode = "collect" | "history";
+type DeskMode = "collect" | "history" | "refunds";
 
 type SettledReceipt = {
   orderId: string;
@@ -70,6 +71,8 @@ export const CashierBillingDesk = (): JSX.Element => {
   const maxPct = maxDiscountPercentForRole(role);
   // Mirrors the server: approvers hold DISCOUNT_APPROVE_HIGH (lab manager / super admin / custom grant).
   const canApprove = hasPermission("DISCOUNT_APPROVE_HIGH");
+  const canCancelOrder = hasPermission("REFUND_APPROVE");
+  const canSeeRefunds = hasPermission("BILLING_CREATE");
   const canForceRemoveItems = canApprove;
   const qc = useQueryClient();
 
@@ -484,6 +487,18 @@ export const CashierBillingDesk = (): JSX.Element => {
           <FileText size={16} aria-hidden />
           View bills
         </button>
+        {canSeeRefunds ? (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={deskMode === "refunds"}
+            className={deskMode === "refunds" ? "billing-desk-tab is-active" : "billing-desk-tab"}
+            onClick={() => switchDeskMode("refunds")}
+            data-testid="billing-tab-refunds"
+          >
+            Refunds
+          </button>
+        ) : null}
       </div>
 
       {msg ? <p className="status-banner billing-status-banner">{msg}</p> : null}
@@ -526,7 +541,9 @@ export const CashierBillingDesk = (): JSX.Element => {
         </div>
       ) : null}
 
-      {deskMode === "history" ? (
+      {deskMode === "refunds" ? (
+        <RefundsQueue canReject={canCancelOrder} />
+      ) : deskMode === "history" ? (
         <div className="billing-desk-layout pathologist-layout">
           <aside className="card billing-desk-queue">
             <div className="billing-desk-queue-head">
@@ -557,6 +574,7 @@ export const CashierBillingDesk = (): JSX.Element => {
                 <option value="UNPAID">Unpaid</option>
                 <option value="PARTIALLY_PAID">Partial</option>
                 <option value="PENDING_APPROVAL">Pending approval</option>
+                <option value="CANCELLED">Cancelled</option>
               </select>
             </label>
             {invoicesLoading ? <p className="text-muted billing-queue-loading">Loading invoices…</p> : null}
@@ -666,6 +684,12 @@ export const CashierBillingDesk = (): JSX.Element => {
                           <span>Paid</span>
                           <span>{money(historyBill.invoice.paidAmountMinor)}</span>
                         </div>
+                        {(historyBill.invoice.refundedAmountMinor ?? 0) > 0 ? (
+                          <div className="billing-summary-row">
+                            <span>Refunded / owed back</span>
+                            <span>−{money(historyBill.invoice.refundedAmountMinor ?? 0)}</span>
+                          </div>
+                        ) : null}
                         <div className="billing-summary-row">
                           <span>Due</span>
                           <span>{money(historyBill.invoice.dueAmountMinor)}</span>
@@ -673,7 +697,20 @@ export const CashierBillingDesk = (): JSX.Element => {
                       </>
                     ) : null}
                   </div>
-                  {historyBill.paymentStatus === "UNPAID" || historyBill.paymentStatus === "PARTIALLY_PAID" ? (
+                  <BillRefundsPanel
+                    orderId={historyBill.orderId}
+                    orderStatus={historyBill.orderStatus}
+                    netPaidMinor={
+                      historyBill.invoice
+                        ? historyBill.invoice.paidAmountMinor - (historyBill.invoice.refundedAmountMinor ?? 0)
+                        : 0
+                    }
+                    canCancel={canCancelOrder}
+                    canReject={canCancelOrder}
+                    onMessage={setMsg}
+                  />
+                  {historyBill.orderStatus !== "CANCELLED" &&
+                  (historyBill.paymentStatus === "UNPAID" || historyBill.paymentStatus === "PARTIALLY_PAID") ? (
                     <button
                       type="button"
                       className="btn btn-primary"
@@ -1107,6 +1144,18 @@ export const CashierBillingDesk = (): JSX.Element => {
                       disabled={approveMutation.isPending}
                     >
                       {approveMutation.isPending ? "Approving…" : "Approve discount"}
+                    </button>
+                  ) : null}
+                  {canCancelOrder && selected ? (
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      onClick={() => {
+                        setHistoryOrderId(selected.orderId);
+                        switchDeskMode("history");
+                      }}
+                    >
+                      Cancel order…
                     </button>
                   ) : null}
                 </div>

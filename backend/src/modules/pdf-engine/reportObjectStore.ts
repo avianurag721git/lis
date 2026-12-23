@@ -35,16 +35,24 @@ const getS3 = (): S3Client | null => {
   return s3;
 };
 
-const objectKey = (tenantId: string, orderId: string): string =>
-  `tenants/${tenantId}/reports/${orderId}.pdf.enc`;
+/** Each issued version gets its own object so earlier PDFs are never overwritten. */
+const objectKey = (tenantId: string, orderId: string, versionId?: string): string =>
+  versionId
+    ? `tenants/${tenantId}/reports/${orderId}/${versionId}.pdf.enc`
+    : `tenants/${tenantId}/reports/${orderId}.pdf.enc`;
 
 export const reportObjectStore = {
   isS3Enabled(): boolean {
     return Boolean(env.awsS3Bucket);
   },
 
-  async putEncryptedReport(tenantId: string, orderId: string, encrypted: Buffer): Promise<{ storageUri: string }> {
-    const key = objectKey(tenantId, orderId);
+  async putEncryptedReport(
+    tenantId: string,
+    orderId: string,
+    encrypted: Buffer,
+    versionId?: string
+  ): Promise<{ storageUri: string }> {
+    const key = objectKey(tenantId, orderId, versionId);
     const client = getS3();
     if (client && env.awsS3Bucket) {
       await client.send(
@@ -64,7 +72,10 @@ export const reportObjectStore = {
     }
 
     await fs.promises.mkdir(localPrivateDir, { recursive: true });
-    const filePath = path.join(localPrivateDir, `${tenantId}_${orderId}.pdf.enc`);
+    const filePath = path.join(
+      localPrivateDir,
+      versionId ? `${tenantId}_${orderId}_${versionId}.pdf.enc` : `${tenantId}_${orderId}.pdf.enc`
+    );
     await fs.promises.writeFile(filePath, encrypted);
     return { storageUri: `file://${filePath}` };
   },

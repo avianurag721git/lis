@@ -7,6 +7,35 @@ import { parseReportLayout } from "../saas/reportLayout.types";
 import { auditService } from "../audit/audit.service";
 import { tenantService } from "./tenant.service";
 import { normalizeRole } from "../auth/permissions";
+import type { SaasTenantRow } from "../saas/saas.types";
+import { isValidGstin } from "./gstin";
+
+const AUDITED_BRANDING_FIELDS = [
+  "nablRegNo",
+  "accreditationLine",
+  "labHeaderAddress",
+  "phone",
+  "email",
+  "logoUrl",
+  "medicalDirector"
+] as const;
+
+/** Names of changed identity/accreditation fields, with before/after values (no patient data lives here). */
+const diffConfigFields = (
+  before: SaasTenantRow | null,
+  after: SaasTenantRow
+): Record<string, { from: unknown; to: unknown }> => {
+  const changes: Record<string, { from: unknown; to: unknown }> = {};
+  for (const key of AUDITED_BRANDING_FIELDS) {
+    const from = before?.branding[key] ?? null;
+    const to = after.branding[key] ?? null;
+    if (from !== to) changes[`branding.${key}`] = { from, to };
+  }
+  if (before?.configuration.reportTemplate !== after.configuration.reportTemplate) {
+    changes.reportTemplate = { from: before?.configuration.reportTemplate ?? null, to: after.configuration.reportTemplate };
+  }
+  return changes;
+};
 
 export const createTenant = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
@@ -71,6 +100,20 @@ export const updateTenantConfig = async (req: Request, res: Response, next: Next
 
     const effectiveName = body.name?.trim() || body.brandingName?.trim();
     const effectiveBrandingName = body.brandingName?.trim() || body.name?.trim();
+
+    const previous = await saasTenantRepository.findById(req.tenantId);
+    if (typeof body.finance?.labGstin === "string") {
+      const gstin = body.finance.labGstin.trim().toUpperCase();
+      // Values saved before validation existed are left alone until the lab changes them.
+      if (gstin && gstin !== previous?.configuration.finance.labGstin && !isValidGstin(gstin)) {
+        throw new AppError(
+          "GSTIN must be 15 characters (e.g. 2-digit state code, 10-character PAN, entity code, Z, check character)",
+          HTTP_STATUS.BAD_REQUEST,
+          "INVALID_GSTIN"
+        );
+      }
+      body.finance.labGstin = gstin;
+    }
 
     const updated = await saasTenantRepository.updateConfiguration(req.tenantId, {
       ...(effectiveName ? { name: effectiveName } : {}),
@@ -179,7 +222,8 @@ export const updateTenantConfig = async (req: Request, res: Response, next: Next
       entityId: req.tenantId,
       metadata: {
         finance: updated.configuration.finance,
-        brandingName: updated.configuration.brandingName
+        brandingName: updated.configuration.brandingName,
+        changedFields: diffConfigFields(previous, updated)
       }
     });
 

@@ -25,13 +25,14 @@ export const LoginPage = (): JSX.Element => {
   const navigate = useNavigate();
   const reduceMotion = useReducedMotion();
   const { login } = useAuth();
-  const { setTenantId, branding } = useTenant();
+  const { setTenantId } = useTenant();
   const [tenantId, setTenantIdInput] = useState<string>("");
   const [tenantOptions, setTenantOptions] = useState<TenantOption[]>([]);
   const [tenantsLoading, setTenantsLoading] = useState<boolean>(true);
   const [tenantsError, setTenantsError] = useState<string | null>(null);
-  const [labTitle, setLabTitle] = useState<string>("DiagLab");
+  const [labTitle, setLabTitle] = useState<string>("");
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const [labBrand, setLabBrand] = useState<PublicTenantBranding["branding"] | null>(null);
   const [email, setEmail] = useState<string>("");
   const [password, setPassword] = useState<string>("");
   const [error, setError] = useState<string>("");
@@ -44,8 +45,6 @@ export const LoginPage = (): JSX.Element => {
     void axios
       .get<PublicTenantBranding>(`${env.apiUrl}/saas-admin/branding/${sub}`)
       .then(({ data }) => {
-        setLabTitle(data.brandingName || data.name);
-        setLogoUrl(data.branding.logoUrl);
         if (data.tenantId) {
           setTenantIdInput(data.tenantId);
           setTenantId(data.tenantId);
@@ -53,6 +52,31 @@ export const LoginPage = (): JSX.Element => {
       })
       .catch(() => undefined);
   }, [setTenantId]);
+
+  // Show the selected lab's own name, logo and colours; never another lab's or a product default.
+  useEffect(() => {
+    setLabTitle("");
+    setLogoUrl(null);
+    setLabBrand(null);
+    if (!tenantId) return;
+    let cancelled = false;
+    void axios
+      .get<PublicTenantBranding>(`${env.apiUrl}/saas-admin/branding/${encodeURIComponent(tenantId)}`)
+      .then(({ data }) => {
+        if (cancelled) return;
+        setLabTitle(data.brandingName || data.name);
+        setLogoUrl(data.branding.logoUrl ?? null);
+        setLabBrand(data.branding);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [tenantId]);
+
+  useEffect(() => {
+    document.title = labTitle ? `Sign in · ${labTitle}` : "Sign in · Laboratory information system";
+  }, [labTitle]);
 
   useEffect(() => {
     let cancelled = false;
@@ -163,10 +187,13 @@ export const LoginPage = (): JSX.Element => {
     }
   };
 
-  const displayLogo = logoUrl ?? branding.logoUrl;
+  const displayLogo = logoUrl;
   const formLocked = tenantsLoading || submitting;
   const canSubmit = !formLocked && Boolean(tenantId) && tenantOptions.length > 0;
-  const brandName = labTitle || "DiagLab";
+  const brandName = labTitle || "Laboratory sign-in";
+  const brandStyle = labBrand
+    ? ({ ["--primary-color" as string]: labBrand.primaryColor, ["--secondary-color" as string]: labBrand.secondaryColor } as React.CSSProperties)
+    : undefined;
 
   const fadeUp = (delay: number) =>
     reduceMotion
@@ -183,7 +210,7 @@ export const LoginPage = (): JSX.Element => {
         <ThemeModeSelect />
       </div>
 
-      <section className="login-brand" aria-label="Product">
+      <section className="login-brand" aria-label="Laboratory" style={brandStyle}>
         <div className="login-brand__atmosphere" aria-hidden>
           <div className="login-brand__grid" />
           <div className="login-brand__orb login-brand__orb--a" />
@@ -205,15 +232,17 @@ export const LoginPage = (): JSX.Element => {
                 {brandName.charAt(0)}
               </span>
             )}
-            {branding.nablRegNo ? <span className="login-nabl-badge">NABL {branding.nablRegNo}</span> : null}
+            {labBrand?.nablRegNo ? <span className="login-nabl-badge">NABL {labBrand.nablRegNo}</span> : null}
           </div>
 
           <p className="login-brand__kicker">Laboratory information system</p>
-          <h1 className="login-brand__title">{brandName}</h1>
+          <h1 className="login-brand__title" data-testid="login-lab-name">
+            {brandName}
+          </h1>
           <p className="login-brand__lede">
             Book orders, track samples, verify results, and settle billing — one workspace for your entire lab floor.
           </p>
-          {branding.labHeaderAddress ? <p className="login-address">{branding.labHeaderAddress}</p> : null}
+          {labBrand?.labHeaderAddress ? <p className="login-address">{labBrand.labHeaderAddress}</p> : null}
         </motion.div>
       </section>
 

@@ -82,7 +82,8 @@ export const onboard = async (req: Request, res: Response, next: NextFunction): 
 export const getPublicBranding = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const subdomain = (routeParam(req.params.subdomain) as string).toLowerCase();
-    const row = await saasTenantRepository.findBySubdomain(subdomain);
+    // The login page looks labs up by the selected organization id as well as by subdomain.
+    const row = (await saasTenantRepository.findBySubdomain(subdomain)) ?? (await saasTenantRepository.findById(subdomain));
     const mem = tenantRepository.findBySubdomain(subdomain);
     const source = row ?? mem;
     if (!source) {
@@ -91,18 +92,21 @@ export const getPublicBranding = async (req: Request, res: Response, next: NextF
     }
     const branding = row?.branding ?? row?.configuration.branding ?? mem?.configuration.branding;
     const config = row?.configuration ?? mem?.configuration;
+    // Public, unauthenticated: only what a login screen needs. No report layout, signatures or contacts.
+    res.setHeader("Cache-Control", "public, max-age=60");
     res.status(HTTP_STATUS.OK).json({
       tenantId: row?.id ?? mem?.id,
       name: row?.name ?? mem?.name,
-      subdomain,
-      branding: branding ?? {
-        logoUrl: config?.logoUrl ?? null,
-        primaryColor: "#0b5cab",
-        secondaryColor: "#b91c1c",
-        labHeaderAddress: "",
-        nablRegNo: ""
+      subdomain: row?.subdomain ?? subdomain,
+      branding: {
+        logoUrl: branding?.logoUrl ?? config?.logoUrl ?? null,
+        primaryColor: branding?.primaryColor ?? "#0b5cab",
+        secondaryColor: branding?.secondaryColor ?? "#b91c1c",
+        tagline: branding?.tagline ?? "",
+        labHeaderAddress: branding?.labHeaderAddress ?? "",
+        nablRegNo: branding?.nablRegNo ?? ""
       },
-      brandingName: config?.brandingName ?? mem?.name ?? ""
+      brandingName: config?.brandingName || row?.name || mem?.name || ""
     });
   } catch (error) {
     next(error);

@@ -12,11 +12,13 @@ import {
   FlaskConical,
   KeyRound,
   LayoutDashboard,
+  ListChecks,
   Microscope,
   Package,
   Shield,
   Stethoscope,
   Truck,
+  UserCog,
   Users,
   Wallet
 } from "lucide-react";
@@ -240,6 +242,13 @@ export const SIDEBAR_NAV_GROUPS: SidebarNavGroup[] = [
         requiredPermission: "ANALYTICS_VIEW"
       },
       {
+        to: "/setup",
+        label: "Lab Setup Checklist",
+        icon: ListChecks,
+        requiredPermission: "SETTINGS_MANAGE",
+        matchPaths: ["/setup"]
+      },
+      {
         to: "/settings/test-studio",
         label: "Test Studio & Formulas",
         icon: Calculator,
@@ -252,6 +261,20 @@ export const SIDEBAR_NAV_GROUPS: SidebarNavGroup[] = [
         icon: Package,
         requiredPermission: "SETTINGS_MANAGE",
         matchPaths: ["/settings/catalog"]
+      },
+      {
+        to: "/settings/staff",
+        label: "Staff & Roles",
+        icon: UserCog,
+        requiredPermission: "SETTINGS_MANAGE",
+        matchPaths: ["/settings/staff"]
+      },
+      {
+        to: "/settings/report-templates",
+        label: "Report Templates",
+        icon: FileText,
+        requiredPermission: "SETTINGS_MANAGE",
+        matchPaths: ["/settings/report-templates"]
       },
       {
         to: "/settings/permissions",

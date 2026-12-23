@@ -129,5 +129,35 @@ export type InvoiceListItem = {
   netAmountMinor: number;
   paidAmountMinor: number;
   dueAmountMinor: number;
+  /** Refunds owed or paid out (PENDING + COMPLETED); REJECTED refunds are reversed out of this total. */
+  refundedAmountMinor: number;
+  orderStatus: string;
+  pendingRefunds: number;
   createdAt: string;
+};
+
+export const REFUND_METHODS = ["CASH", "UPI", "CARD", "BANK_TRANSFER"] as const;
+export type RefundMethod = (typeof REFUND_METHODS)[number];
+
+export type CashierRefund = {
+  id: string;
+  invoiceId: string;
+  invoiceNumber: string | null;
+  orderId: string;
+  orderNumber: string | null;
+  patientName: string | null;
+  amountMinor: number;
+  reason: string;
+  status: "PENDING" | "COMPLETED" | "REJECTED";
+  method: RefundMethod | null;
+  disbursementReference: string | null;
+  createdByUserId: string;
+  createdByName: string | null;
+  createdAt: string;
+  completedByUserId: string | null;
+  completedByName: string | null;
+  completedAt: string | null;
+  rejectedByUserId: string | null;
+  rejectedAt: string | null;
+  rejectionReason: string | null;
 };

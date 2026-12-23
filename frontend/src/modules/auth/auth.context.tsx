@@ -37,7 +37,8 @@ const mapLoginUser = (response: LoginResponse): AuthUser => ({
     resolveEffectivePermissions({
       role: response.user.role,
       customPermissions: response.user.customPermissions ?? []
-    })
+    }),
+  mustChangePassword: response.user.mustChangePassword === true
 });
 
 type Props = {
@@ -64,6 +65,7 @@ export const AuthProvider = ({ children }: Props): JSX.Element => {
         role: profile.role as any,
         customPermissions: (profile.customPermissions ?? []) as any[],
         effectivePermissions: (profile.effectivePermissions ?? []) as any[],
+        mustChangePassword: profile.mustChangePassword === true,
         ...(profile.name ? { name: profile.name } : {})
       });
     } catch {

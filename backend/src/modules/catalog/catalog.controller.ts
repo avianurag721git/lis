@@ -4,6 +4,15 @@ import { HTTP_STATUS } from "../../common/constants/httpStatus";
 import { catalogRepository } from "./catalog.repository";
 import { evaluateFormula } from "../lab-results/formula.engine";
 import { routeParam } from "../../common/http/routeParam";
+import { auditService } from "../audit/audit.service";
+import { installStarterCatalog } from "./starterCatalog";
+
+const actorId = (req: Request): string => {
+  if (!req.authUser) {
+    throw new AppError("Authentication required", HTTP_STATUS.UNAUTHORIZED, "UNAUTHENTICATED");
+  }
+  return req.authUser.userId;
+};
 
 export const listDepartments = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
@@ -54,14 +63,19 @@ export const createTest = async (req: Request, res: Response, next: NextFunction
     if (!departmentId) {
       throw new AppError("departmentId is required", HTTP_STATUS.BAD_REQUEST, "DEPARTMENT_ID_REQUIRED");
     }
-    const test = await catalogRepository.createTest(req.tenantId, {
-      departmentId,
-      name: req.body.name,
-      code: req.body.code ?? null,
-      ...(req.body.priceMinor !== undefined ? { priceMinor: req.body.priceMinor } : {}),
-      ...(req.body.sampleType !== undefined ? { sampleType: req.body.sampleType } : {}),
-      ...(req.body.tubeColor !== undefined ? { tubeColor: req.body.tubeColor } : {})
-    });
+    const test = await catalogRepository.createTest(
+      req.tenantId,
+      {
+        departmentId,
+        name: req.body.name,
+        code: req.body.code ?? null,
+        ...(req.body.priceMinor !== undefined ? { priceMinor: req.body.priceMinor } : {}),
+        ...(req.body.sampleType !== undefined ? { sampleType: req.body.sampleType } : {}),
+        ...(req.body.tubeColor !== undefined ? { tubeColor: req.body.tubeColor } : {}),
+        ...(req.body.turnaroundHours !== undefined ? { turnaroundHours: req.body.turnaroundHours } : {})
+      },
+      actorId(req)
+    );
     res.status(HTTP_STATUS.CREATED).json({ test });
   } catch (err) {
     next(err);
@@ -77,8 +91,67 @@ export const updateTest = async (req: Request, res: Response, next: NextFunction
     if (!testId) {
       throw new AppError("testId is required", HTTP_STATUS.BAD_REQUEST, "TEST_ID_REQUIRED");
     }
-    const test = await catalogRepository.updateTest(req.tenantId, testId, req.body);
+    const test = await catalogRepository.updateTest(req.tenantId, testId, req.body, actorId(req));
     res.status(HTTP_STATUS.OK).json({ test });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const listCatalogTests = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    if (!req.tenantId) {
+      throw new AppError("Tenant context missing", HTTP_STATUS.BAD_REQUEST, "TENANT_REQUIRED");
+    }
+    const q = req.query as Record<string, string | undefined>;
+    const status = q.status === "inactive" || q.status === "all" ? q.status : q.status === "active" ? "active" : "all";
+    const page = Math.max(1, Number.parseInt(q.page ?? "1", 10) || 1);
+    const pageSize = Math.min(100, Math.max(5, Number.parseInt(q.pageSize ?? "25", 10) || 25));
+    const result = await catalogRepository.listAllTests(req.tenantId, {
+      ...(q.q ? { q: q.q.slice(0, 80) } : {}),
+      ...(q.departmentId ? { departmentId: q.departmentId } : {}),
+      status,
+      page,
+      pageSize
+    });
+    res.setHeader("Cache-Control", "no-store");
+    res.status(HTTP_STATUS.OK).json({ ...result, page, pageSize });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const listTestPriceHistory = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    if (!req.tenantId) {
+      throw new AppError("Tenant context missing", HTTP_STATUS.BAD_REQUEST, "TENANT_REQUIRED");
+    }
+    const testId = routeParam(req.params.testId);
+    if (!testId) {
+      throw new AppError("testId is required", HTTP_STATUS.BAD_REQUEST, "TEST_ID_REQUIRED");
+    }
+    const history = await catalogRepository.listPriceHistory(req.tenantId, "TEST", testId);
+    res.status(HTTP_STATUS.OK).json({ history });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const installStarterCatalogHandler = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    if (!req.tenantId) {
+      throw new AppError("Tenant context missing", HTTP_STATUS.BAD_REQUEST, "TENANT_REQUIRED");
+    }
+    const result = await installStarterCatalog(req.tenantId);
+    auditService.log({
+      userId: actorId(req),
+      tenantId: req.tenantId,
+      action: "CREATE",
+      entity: "StarterCatalog",
+      entityId: req.tenantId,
+      metadata: result
+    });
+    res.status(HTTP_STATUS.OK).json({ result });
   } catch (err) {
     next(err);
   }
@@ -117,7 +190,7 @@ export const updatePackage = async (req: Request, res: Response, next: NextFunct
     if (!packageId) {
       throw new AppError("packageId is required", HTTP_STATUS.BAD_REQUEST, "PACKAGE_ID_REQUIRED");
     }
-    const pkg = await catalogRepository.updatePackage(req.tenantId, packageId, req.body);
+    const pkg = await catalogRepository.updatePackage(req.tenantId, packageId, req.body, actorId(req));
     res.status(HTTP_STATUS.OK).json({ package: pkg });
   } catch (err) {
     next(err);

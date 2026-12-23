@@ -6,6 +6,7 @@ import { HTTP_STATUS } from "../../common/constants/httpStatus";
 import { ordersService } from "../orders/orders.service";
 import { patientsRepository } from "../patients/patients.repository";
 import { nablPdfEngine } from "../pdf-engine/nablPdf.engine";
+import { tenantService } from "../tenant/tenant.service";
 import { emitKioskTokenCreated } from "../../realtime/sampleEvents";
 import { allocateCounter, utcDayKey } from "../billing/sequence";
 import { ensureBillingSchema } from "../billing/billingSchema";
@@ -79,7 +80,7 @@ export const kioskService = {
       testIds: string[];
       paymentReference?: string;
     }
-  ): Promise<{ order: Awaited<ReturnType<typeof ordersService.book>>["order"]; token: QueueToken; upiUri: string }> {
+  ): Promise<{ order: Awaited<ReturnType<typeof ordersService.book>>["order"]; token: QueueToken; upiUri: string | null }> {
     ensurePg();
     await ensureBillingSchema();
     const tenantId = device.tenantId;
@@ -124,7 +125,12 @@ export const kioskService = {
     );
 
     let token = mapToken(insert.rows[0]);
-    const upiUri = `upi://pay?pa=${encodeURIComponent(env.kioskUpiVpa)}&pn=${encodeURIComponent("DiagLab")}&am=${(booked.order.netAmountMinor / 100).toFixed(2)}&cu=INR&tn=${encodeURIComponent(label)}`;
+    const payeeName = (await tenantService.resolveTenantConfiguration(tenantId)).brandingName?.trim() || "Laboratory";
+    // Without a configured payee the kiosk must not show a payment link: patients pay at the desk.
+    const vpa = env.kioskUpiVpa.trim();
+    const upiUri = vpa
+      ? `upi://pay?pa=${encodeURIComponent(vpa)}&pn=${encodeURIComponent(payeeName)}&am=${(booked.order.netAmountMinor / 100).toFixed(2)}&cu=INR&tn=${encodeURIComponent(label)}`
+      : null;
 
     emitKioskTokenCreated(tenantId, {
       tokenId: token.id,

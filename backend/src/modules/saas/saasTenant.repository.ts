@@ -416,5 +416,11 @@ export const saasTenantRepository = {
   async getDefaultGstPercent(tenantId: string): Promise<number> {
     const row = await this.findById(tenantId);
     return row?.configuration.finance.defaultGstPercent ?? defaultFinance().defaultGstPercent;
+  },
+
+  /** The tenant's own GSTIN, or "" when the lab has not configured one. Never a placeholder. */
+  async getLabGstin(tenantId: string): Promise<string> {
+    const row = await this.findById(tenantId);
+    return row?.configuration.finance.labGstin?.trim() ?? "";
   }
 };

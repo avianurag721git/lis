@@ -3,9 +3,15 @@ import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Eye, EyeOff, Loader2 } from "lucide-react";
 import { tokenService } from "../../modules/auth/token.service";
-import { tenantService } from "../../modules/tenant/tenant.service";
+import { useTenant } from "../../modules/tenant/tenant.context";
 import { useAuth } from "../../modules/auth/auth.context";
 import { normalizeRole } from "../../modules/auth/permissions";
+import {
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_RULE_TEXT,
+  passwordPolicyError
+} from "../../modules/auth/passwordPolicy";
 import { saasAdminApi } from "./saasAdmin.service";
 
 type Step = 1 | 2 | 3 | 4;
@@ -18,7 +24,8 @@ const PLANS = [
 
 export const OnboardingWizard = (): JSX.Element => {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, login } = useAuth();
+  const { setTenantId } = useTenant();
   const qc = useQueryClient();
   const isSuperAdmin = Boolean(user && normalizeRole(user.role) === "SUPER_ADMIN");
 
@@ -32,7 +39,10 @@ export const OnboardingWizard = (): JSX.Element => {
   const [adminName, setAdminName] = useState("");
   const [adminEmail, setAdminEmail] = useState("");
   const [adminPassword, setAdminPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [passwordTouched, setPasswordTouched] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [signInFailed, setSignInFailed] = useState(false);
   const [primaryColor, setPrimaryColor] = useState("#0b5cab");
   const [secondaryColor, setSecondaryColor] = useState("#b91c1c");
   const [error, setError] = useState("");
@@ -54,12 +64,25 @@ export const OnboardingWizard = (): JSX.Element => {
   const next = (): void => setStep((s) => Math.min(4, s + 1) as Step);
   const back = (): void => setStep((s) => Math.max(1, s - 1) as Step);
 
+  const passwordProblem = passwordPolicyError(adminPassword);
+  const confirmProblem =
+    confirmPassword && confirmPassword !== adminPassword ? "Passwords do not match." : null;
+
   const handleSubmit = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
     setError("");
+    setPasswordTouched(true);
+    if (passwordProblem) {
+      setError(passwordProblem);
+      return;
+    }
+    if (confirmPassword !== adminPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
     setSubmitting(true);
     try {
-      const result = await saasAdminApi.onboard({
+      const payload = {
         labName,
         subdomain,
         plan,
@@ -70,7 +93,8 @@ export const OnboardingWizard = (): JSX.Element => {
         nablRegNo,
         primaryColor,
         secondaryColor
-      });
+      };
+      const result = isSuperAdmin ? await saasAdminApi.onboard(payload) : await saasAdminApi.trialOnboard(payload);
 
       setCreatedLab({ id: result.tenant.id, subdomain: result.tenant.subdomain });
       void qc.invalidateQueries({ queryKey: ["saas-overview"] });
@@ -78,6 +102,18 @@ export const OnboardingWizard = (): JSX.Element => {
       void qc.invalidateQueries({ queryKey: ["saas-tenants"] });
       void qc.invalidateQueries({ queryKey: ["saas-subscriptions"] });
       void qc.invalidateQueries({ queryKey: ["saas-system-health"] });
+      if (!isSuperAdmin) {
+        // Sign the new lab manager in with the credentials just entered; no token is returned by signup.
+        tokenService.clear();
+        setTenantId(result.tenant.id);
+        try {
+          await login({ email: adminEmail.trim(), password: adminPassword });
+          navigate("/setup", { replace: true });
+          return;
+        } catch {
+          setSignInFailed(true);
+        }
+      }
       setDone(true);
     } catch (err: unknown) {
       const axiosErr = err as { response?: { data?: { message?: string } }; message?: string };
@@ -145,10 +181,17 @@ export const OnboardingWizard = (): JSX.Element => {
     }
 
     return (
-      <div className="onboard-success">
+      <div className="onboard-success" role="status">
         <CheckCircle2 size={48} color="var(--primary-color)" />
-        <h2>{labName} is live!</h2>
-        <p>Redirecting to your pre-configured LIS…</p>
+        <h2>{labName} has been created</h2>
+        <p>
+          {signInFailed
+            ? "We could not sign you in automatically. Sign in with the email and password you just chose to continue setup."
+            : "Continue to sign in and finish setting up your laboratory."}
+        </p>
+        <button type="button" className="btn btn-primary login-submit" onClick={() => navigate("/login?next=/setup")}>
+          Sign in to continue setup
+        </button>
       </div>
     );
   }
@@ -176,9 +219,18 @@ export const OnboardingWizard = (): JSX.Element => {
               <input value={labAddress} onChange={(e) => setLabAddress(e.target.value)} />
             </label>
             <label>
-              NABL registration no.
-              <input value={nablRegNo} onChange={(e) => setNablRegNo(e.target.value)} />
+              NABL registration no. (optional)
+              <input
+                value={nablRegNo}
+                onChange={(e) => setNablRegNo(e.target.value)}
+                maxLength={80}
+                aria-describedby="signup-nabl-hint"
+              />
             </label>
+            <p id="signup-nabl-hint" className="login-hint">
+              Only enter this if your laboratory holds a current NABL accreditation. Reports show an accreditation mark
+              only when a registration number is configured.
+            </p>
             <div className="onboard-colors">
               <label>
                 Primary color
@@ -270,9 +322,13 @@ export const OnboardingWizard = (): JSX.Element => {
                   type={showPassword ? "text" : "password"}
                   value={adminPassword}
                   onChange={(e) => setAdminPassword(e.target.value)}
-                  minLength={8}
+                  onBlur={() => setPasswordTouched(true)}
+                  minLength={PASSWORD_MIN_LENGTH}
+                  maxLength={PASSWORD_MAX_LENGTH}
                   required
                   autoComplete="new-password"
+                  aria-describedby="signup-password-rule"
+                  aria-invalid={passwordTouched && Boolean(passwordProblem)}
                 />
                 <button
                   type="button"
@@ -286,12 +342,37 @@ export const OnboardingWizard = (): JSX.Element => {
                 </button>
               </div>
             </label>
-            {error ? <p className="status-error">{error}</p> : null}
+            <p id="signup-password-rule" className={passwordTouched && passwordProblem ? "status-error" : "login-hint"}>
+              {passwordTouched && passwordProblem ? passwordProblem : PASSWORD_RULE_TEXT}
+            </p>
+            <label htmlFor="signup-admin-password-confirm">
+              Confirm password
+              <input
+                id="signup-admin-password-confirm"
+                type={showPassword ? "text" : "password"}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                maxLength={PASSWORD_MAX_LENGTH}
+                required
+                autoComplete="new-password"
+                aria-invalid={Boolean(confirmProblem)}
+              />
+            </label>
+            {confirmProblem ? <p className="status-error">{confirmProblem}</p> : null}
+            {error ? (
+              <p className="status-error" role="alert">
+                {error}
+              </p>
+            ) : null}
             <div className="onboard-nav">
               <button type="button" onClick={back}>
                 Back
               </button>
-              <button type="submit" className="btn btn-primary login-submit" disabled={submitting}>
+              <button
+                type="submit"
+                className="btn btn-primary login-submit"
+                disabled={submitting || Boolean(passwordProblem) || confirmPassword !== adminPassword}
+              >
                 {submitting ? (
                   <>
                     <Loader2 className="spin" size={18} aria-hidden /> Launching…

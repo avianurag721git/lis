@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { authenticate } from "../../common/middleware/auth.middleware";
+import { authCredentialRateLimiter } from "../../common/middleware/rateLimit.middleware";
 import { requireSuperAdmin } from "../../common/middleware/rbac.middleware";
 import { validate } from "../../common/middleware/validate.middleware";
 import {
@@ -34,7 +35,10 @@ const platformOnly = [authenticate, requireSuperAdmin] as const;
 saasAdminRouter.get("/branding/:subdomain", validate(publicBrandingSchema), getPublicBranding);
 saasAdminRouter.get("/subdomain-check", checkSubdomainAvailability);
 
-/** Platform administration. Onboarding a new lab is a platform action, not self-service. */
+/** Public free-trial signup. Rate-limited; does not expose tenant lists or platform data. */
+saasAdminRouter.post("/trial-onboard", authCredentialRateLimiter, validate(onboardSchema), onboard);
+
+/** Platform administration. Super admins can also onboard a lab from the console. */
 saasAdminRouter.post("/onboard", ...platformOnly, validate(onboardSchema), onboard);
 saasAdminRouter.get("/overview", ...platformOnly, getOverview);
 saasAdminRouter.get("/tenants", ...platformOnly, listTenants);

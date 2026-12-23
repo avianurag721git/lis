@@ -125,8 +125,9 @@ export const PatientsPage = (): JSX.Element => {
         setStatus(`Patient "${created.name}" registered successfully.`);
         resetForm();
       }
-    } catch {
-      setError("Save failed. Patient code may already exist.");
+    } catch (err) {
+      const serverMessage = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setError(serverMessage ?? "Save failed. Patient code may already exist.");
     } finally {
       setBusy(false);
     }

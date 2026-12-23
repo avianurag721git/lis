@@ -532,7 +532,7 @@ export const ReportLivePreview = ({ branding, labName, layout }: Props): JSX.Ele
                   <div className="text-[8.5px] text-slate-600 space-y-0.5">
                     <p className="font-bold text-slate-800">Scan QR to verify authentic report</p>
                     <p className="text-slate-500">Tamper-evident 256-bit signature validation</p>
-                    <p className="font-mono text-sky-700 font-medium">verify.diaglab.cloud/order/ORD-9921</p>
+                    <p className="font-mono text-sky-700 font-medium">your-lab-domain/verify/SAMPLE-ORDER</p>
                   </div>
                 </div>
               )}

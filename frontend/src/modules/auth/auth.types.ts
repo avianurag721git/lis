@@ -10,6 +10,8 @@ export type AuthUser = {
   role: UserRole;
   customPermissions: Permission[];
   effectivePermissions: Permission[];
+  /** Set when an administrator issued a temporary password; the app blocks until it is changed. */
+  mustChangePassword?: boolean;
 };
 
 export type AuthTokens = {
@@ -28,5 +30,6 @@ export type LoginResponse = AuthTokens & {
     customPermissions?: Permission[];
     effectivePermissions?: Permission[];
     createdAt: string;
+    mustChangePassword?: boolean;
   };
 };

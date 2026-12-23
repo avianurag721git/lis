@@ -53,7 +53,7 @@ export const OrderBookingForm = (): JSX.Element => {
   const urlPatientId = searchParams.get("patientId");
   const urlPatientCode = searchParams.get("patientCode") || searchParams.get("q");
 
-  const { config, activeBranch, activeBranchLabel } = useTenant();
+  const { config } = useTenant();
   const tenantDefaultGst = config?.finance?.defaultGstPercent ?? defaultFinance().defaultGstPercent;
 
   const [q, setQ] = useState("");
@@ -71,19 +71,7 @@ export const OrderBookingForm = (): JSX.Element => {
   const [catalogQ, setCatalogQ] = useState("");
   const [cart, setCart] = useState<CartLine[]>([]);
 
-  const [collectionType, setCollectionType] = useState<CollectionType>(() => {
-    try {
-      if (localStorage.getItem("diaglab_active_branch") === "satellite") return "HOME_COLLECTION";
-      if (localStorage.getItem("diaglab_active_branch") === "b2b-hub") return "B2B_FRANCHISEE";
-    } catch {}
-    return "WALK_IN";
-  });
-
-  useEffect(() => {
-    if (activeBranch === "main") setCollectionType("WALK_IN");
-    else if (activeBranch === "satellite") setCollectionType("HOME_COLLECTION");
-    else if (activeBranch === "b2b-hub") setCollectionType("B2B_FRANCHISEE");
-  }, [activeBranch]);
+  const [collectionType, setCollectionType] = useState<CollectionType>("WALK_IN");
   const [franchiseeId, setFranchiseeId] = useState("");
   const [franchisees, setFranchisees] = useState<B2BFranchisee[]>([]);
   const [referralDoctor, setReferralDoctor] = useState<ReferralDoctor | null>(null);
@@ -636,11 +624,6 @@ export const OrderBookingForm = (): JSX.Element => {
             <div className="card">
               <div className="flex items-center justify-between mb-2">
                 <h2 className="card-title">3. Collection &amp; pricing</h2>
-                {activeBranch !== "all" && (
-                  <span className="text-[11px] font-semibold text-primary bg-primary/10 border border-primary/20 px-2.5 py-0.5 rounded-full">
-                    Active Branch: {activeBranchLabel}
-                  </span>
-                )}
               </div>
               <div className="form-grid order-booking-pricing-grid">
                 <label className="form-label">

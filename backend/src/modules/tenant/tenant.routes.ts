@@ -5,8 +5,12 @@ import { requireSuperAdmin } from "../../common/middleware/rbac.middleware";
 import { requireTenant } from "../../common/middleware/tenant.middleware";
 import { createTenant, getTenantConfig, listLoginTenants, updateTenantConfig } from "./tenant.controller";
 import { createTenantSchema, updateTenantConfigSchema } from "./tenant.validation";
+import { attachUserPermissions, requirePermission } from "../../common/middleware/permission.middleware";
+import { acknowledgeOnboardingStep, completeOnboarding, getOnboardingStatus } from "./onboarding.controller";
+import { acknowledgeOnboardingSchema } from "./onboarding.validation";
 
 const tenantRouter = Router();
+const settingsManager = [authenticate, attachUserPermissions, requireTenant, requirePermission("SETTINGS_MANAGE")] as const;
 
 /** Public list of active labs for the login screen (id + display name only). */
 tenantRouter.get("/", listLoginTenants);
@@ -14,5 +18,13 @@ tenantRouter.get("/", listLoginTenants);
 tenantRouter.post("/", authenticate, requireSuperAdmin, validate(createTenantSchema), createTenant);
 tenantRouter.get("/config", authenticate, requireTenant, getTenantConfig);
 tenantRouter.put("/config", authenticate, requireTenant, validate(updateTenantConfigSchema), updateTenantConfig);
+tenantRouter.get("/onboarding", ...settingsManager, getOnboardingStatus);
+tenantRouter.post(
+  "/onboarding/acknowledge",
+  ...settingsManager,
+  validate(acknowledgeOnboardingSchema),
+  acknowledgeOnboardingStep
+);
+tenantRouter.post("/onboarding/complete", ...settingsManager, completeOnboarding);
 
 export { tenantRouter };

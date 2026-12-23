@@ -162,13 +162,21 @@ export const logisticsService = {
     return result.rows[0] ? mapTrip(result.rows[0]) : null;
   },
 
-  async getPublicTrack(bookingId: string): Promise<PublicTrackPayload> {
+  async getPublicTrack(bookingId: string, phoneTail: string): Promise<PublicTrackPayload> {
     ensurePg();
+    const tail = phoneTail.replace(/\D/g, "");
+    if (tail.length !== 4) {
+      throw new AppError("Enter the last 4 digits of the registered mobile number", HTTP_STATUS.BAD_REQUEST, "PHONE_TAIL_REQUIRED");
+    }
+    const phoneOk = (phone: string | null | undefined): boolean => {
+      const digits = String(phone ?? "").replace(/\D/g, "");
+      return digits.length >= 4 && digits.slice(-4) === tail;
+    };
     const result = await db.query(
-      `SELECT t.*, o.order_number, p.name AS patient_name
+      `SELECT t.*, o.order_number, p.name AS patient_name, p.phone AS patient_phone
        FROM home_collection_trips t
        JOIN order_bookings o ON o.id = t.order_id AND o.tenant_id = t.tenant_id
-       JOIN patients p ON p.id = o.patient_id
+       JOIN patients p ON p.id = o.patient_id AND p.tenant_id = o.tenant_id
        WHERE t.order_id = $1
        ORDER BY t.started_at DESC
        LIMIT 1`,
@@ -176,13 +184,13 @@ export const logisticsService = {
     );
     if (!result.rows[0]) {
       const orderOnly = await db.query(
-        `SELECT o.id, o.order_number, o.collection_address, p.name AS patient_name
+        `SELECT o.id, o.order_number, o.collection_address, p.name AS patient_name, p.phone AS patient_phone
          FROM order_bookings o
-         JOIN patients p ON p.id = o.patient_id
+         JOIN patients p ON p.id = o.patient_id AND p.tenant_id = o.tenant_id
          WHERE o.id = $1 AND o.collection_type = 'HOME_COLLECTION'`,
         [bookingId]
       );
-      if (!orderOnly.rows[0]) {
+      if (!orderOnly.rows[0] || !phoneOk(orderOnly.rows[0].patient_phone as string | null)) {
         throw new AppError("Booking not found", HTTP_STATUS.NOT_FOUND, "BOOKING_NOT_FOUND");
       }
       return {
@@ -202,6 +210,9 @@ export const logisticsService = {
     }
 
     const row = result.rows[0];
+    if (!phoneOk(row.patient_phone as string | null)) {
+      throw new AppError("Booking not found", HTTP_STATUS.NOT_FOUND, "BOOKING_NOT_FOUND");
+    }
     const trip = mapTrip(row);
     let distanceKm: number | null = null;
     let etaMinutes: number | null = null;

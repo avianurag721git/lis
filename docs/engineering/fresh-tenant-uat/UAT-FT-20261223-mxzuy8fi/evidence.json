@@ -1,0 +1,882 @@
+{
+  "executionId": "UAT-FT-20261223-mxzuy8fi",
+  "startedAt": "2026-12-23T08:15:29.075Z",
+  "tenant": {
+    "subdomain": "uatftmxzuy8fi",
+    "labName": "UAT Fresh Lab mxzuy8fi",
+    "brandingName": "UAT Brand mxzuy8fi",
+    "nabl": "UAT-NABL-MXZUY8FI"
+  },
+  "identities": {
+    "adminEmail": "admin.mxzuy8fi@uat-fresh.local",
+    "staff": {
+      "receptionist": "reception.mxzuy8fi@uat-fresh.local",
+      "phlebotomist": "phlebo.mxzuy8fi@uat-fresh.local",
+      "labtech": "tech.mxzuy8fi@uat-fresh.local",
+      "pathologist": "path.mxzuy8fi@uat-fresh.local"
+    },
+    "patient": {
+      "name": "UAT Patient mxzuy8fi",
+      "mobile": "9713729070"
+    },
+    "refundPatient": {
+      "name": "UAT Refund mxzuy8fi",
+      "mobile": "9613729070"
+    }
+  },
+  "checks": [
+    {
+      "id": "preflight.health",
+      "status": "PASS",
+      "detail": "API ready=true db=ok redis=ok",
+      "at": "2026-12-23T08:15:40.458Z"
+    },
+    {
+      "id": "preflight.unique-subdomain",
+      "status": "PASS",
+      "detail": "Subdomain uatftmxzuy8fi is unused; 9 existing login tenants left untouched",
+      "at": "2026-12-23T08:15:41.834Z"
+    },
+    {
+      "id": "onboarding.password-ui-policy",
+      "status": "FAIL",
+      "detail": "Signup password field minLength is 8; API create policy is 12 characters",
+      "at": "2026-12-23T08:15:56.665Z"
+    },
+    {
+      "id": "onboarding.short-password-rejected",
+      "status": "PASS",
+      "detail": "Short password rejected: Password must be at least 12 characters",
+      "at": "2026-12-23T08:15:56.665Z"
+    },
+    {
+      "id": "onboarding.success-redirect",
+      "status": "FAIL",
+      "detail": "Success screen says it is redirecting, but the browser stayed on http://127.0.0.1:5173/signup",
+      "at": "2026-12-23T08:16:14.123Z"
+    },
+    {
+      "id": "onboarding.db-tenant",
+      "status": "PASS",
+      "detail": "saas_tenants row persisted id=uatftmxzuy8fi plan=STARTER status=ACTIVE",
+      "at": "2026-12-23T08:16:14.719Z"
+    },
+    {
+      "id": "onboarding.db-admin",
+      "status": "PASS",
+      "detail": "LAB_MANAGER admin.mxzuy8fi@uat-fresh.local persisted for tenant uatftmxzuy8fi",
+      "at": "2026-12-23T08:16:14.719Z"
+    },
+    {
+      "id": "onboarding.login-list",
+      "status": "PASS",
+      "detail": "New tenant uatftmxzuy8fi appears on public login list",
+      "at": "2026-12-23T08:16:16.136Z"
+    },
+    {
+      "id": "provision.catalog-empty-before-fetch",
+      "status": "PASS",
+      "detail": "Immediately after signup: departments=0 tests=0",
+      "at": "2026-12-23T08:16:17.020Z"
+    },
+    {
+      "id": "provision.templates-empty-before-fetch",
+      "status": "PASS",
+      "detail": "Immediately after signup: report_templates=0",
+      "at": "2026-12-23T08:16:17.021Z"
+    },
+    {
+      "id": "onboarding.admin-login",
+      "status": "PASS",
+      "detail": "Lab manager signed in to uatftmxzuy8fi through the login UI",
+      "at": "2026-12-23T08:16:28.888Z"
+    },
+    {
+      "id": "provision.catalog-api-before-order-catalog",
+      "status": "PASS",
+      "detail": "GET /catalog/departments before booking catalog returned 0 departments",
+      "at": "2026-12-23T08:16:33.229Z"
+    },
+    {
+      "id": "hidden.auto-seed-on-first-catalog-fetch",
+      "status": "FAIL",
+      "detail": "First GET /orders/catalog seeded 7 departments and 2 report templates from the shared starter definition: Biochemistry, Electrolytes, Hematology, Kidney Function Test (KFT), Lipid Profile, Liver Function Test (LFT), Thyroid Profile",
+      "at": "2026-12-23T08:17:18.243Z"
+    },
+    {
+      "id": "hidden.default-gstin",
+      "status": "FAIL",
+      "detail": "New tenant finance.labGstin=27AABCT1332L000 gst=18",
+      "at": "2026-12-23T08:19:28.477Z"
+    },
+    {
+      "id": "config.settings-labels-unassociated",
+      "status": "FAIL",
+      "detail": "25 tenant-settings labels are not associated with their inputs",
+      "at": "2026-12-23T08:19:59.577Z"
+    },
+    {
+      "id": "config.test-price-api",
+      "status": "PASS",
+      "detail": "PATCH /catalog/tests set price_minor=45000; UI has no price editor",
+      "at": "2026-12-23T08:20:25.393Z"
+    },
+    {
+      "id": "config.ranges",
+      "status": "PASS",
+      "detail": "Reference ranges persisted through catalog API after UI save left 1 rules",
+      "at": "2026-12-23T08:20:28.767Z"
+    },
+    {
+      "id": "config.staff-api.RECEPTIONIST",
+      "status": "PASS",
+      "detail": "RECEPTIONIST reception.mxzuy8fi@uat-fresh.local persisted in auth_users",
+      "at": "2026-12-23T08:20:35.017Z"
+    },
+    {
+      "id": "config.staff-api.PHLEBOTOMIST",
+      "status": "PASS",
+      "detail": "PHLEBOTOMIST phlebo.mxzuy8fi@uat-fresh.local persisted in auth_users",
+      "at": "2026-12-23T08:20:38.990Z"
+    },
+    {
+      "id": "config.staff-api.LAB_TECH",
+      "status": "PASS",
+      "detail": "LAB_TECH tech.mxzuy8fi@uat-fresh.local persisted in auth_users",
+      "at": "2026-12-23T08:20:42.337Z"
+    },
+    {
+      "id": "config.staff-api.PATHOLOGIST",
+      "status": "PASS",
+      "detail": "PATHOLOGIST path.mxzuy8fi@uat-fresh.local persisted in auth_users",
+      "at": "2026-12-23T08:20:46.470Z"
+    },
+    {
+      "id": "config.signature-profile",
+      "status": "PASS",
+      "detail": "pathologist_profiles persisted Dr UAT Pathologist mxzuy8fi / UAT-LIC-MXZUY8FI",
+      "at": "2026-12-23T08:21:01.822Z"
+    },
+    {
+      "id": "hidden.cached-branch-satellite",
+      "status": "FAIL",
+      "detail": "Leftover localStorage diaglab_active_branch=satellite switched the new lab booking form to HOME_COLLECTION",
+      "at": "2026-12-23T08:21:12.287Z"
+    },
+    {
+      "id": "workflow.patient-order-db",
+      "status": "PASS",
+      "detail": "Patient 30dc1645-7654-4b82-9d09-2942539514a4 and order ORD-20261223-0001 persisted; collection_type=WALK_IN",
+      "at": "2026-12-23T08:21:39.488Z"
+    },
+    {
+      "id": "workflow.walk-in-collection",
+      "status": "PASS",
+      "detail": "Order collection_type=WALK_IN",
+      "at": "2026-12-23T08:21:39.488Z"
+    },
+    {
+      "id": "workflow.refund-order-book",
+      "status": "PASS",
+      "detail": "Refund candidate order 80d39bb4-a252-46bc-acad-ca5ba08e877f",
+      "at": "2026-12-23T08:23:56.724Z"
+    },
+    {
+      "id": "persistence.reload-patient",
+      "status": "PASS",
+      "detail": "Patient search after workflow returned 1 rows",
+      "at": "2026-12-23T08:24:40.907Z"
+    },
+    {
+      "id": "isolation.demo-login",
+      "status": "PASS",
+      "detail": "Demo receptionist authenticated only as the isolation counterpart",
+      "at": "2026-12-23T08:24:43.838Z"
+    },
+    {
+      "id": "isolation.catalog-not-shared",
+      "status": "PASS",
+      "detail": "Custom test on new tenant=true; same name on demo=false",
+      "at": "2026-12-23T08:24:51.529Z"
+    },
+    {
+      "id": "isolation.db-no-shared-template-ids",
+      "status": "PASS",
+      "detail": "Shared template ids with demo=0; new tenant templates=2",
+      "at": "2026-12-23T08:24:53.351Z"
+    },
+    {
+      "id": "hidden.default-tenant-write",
+      "status": "PASS",
+      "detail": "UAT patient/order rows under demo: patients=0 orders=0",
+      "at": "2026-12-23T08:24:53.644Z"
+    },
+    {
+      "id": "workflow.billing-db",
+      "status": "PASS",
+      "detail": "Re-read after UI settled: invoice INV-20261223-0001 status=PAID paid=53100 net=53100",
+      "at": "2026-12-23T08:26:20.731Z"
+    },
+    {
+      "id": "config.branding-template",
+      "status": "PASS",
+      "detail": "Retry save select=DETAILED PUT 200 requestTemplate=DETAILED DB brandingName=UAT Brand mxzuy8fi reportTemplate=DETAILED",
+      "at": "2026-12-23T08:26:54.383Z"
+    },
+    {
+      "id": "config.db-persistence",
+      "status": "PASS",
+      "detail": "DB after retry brandingName=UAT Brand mxzuy8fi reportTemplate=DETAILED",
+      "at": "2026-12-23T08:26:54.383Z"
+    },
+    {
+      "id": "config.parameter-assign",
+      "status": "PASS",
+      "detail": "Parameter assigned through catalog API after UI assign left 0 rows; HTTP 200",
+      "at": "2026-12-23T08:27:07.435Z"
+    },
+    {
+      "id": "config.catalog-ui-create",
+      "status": "PASS",
+      "detail": "Department, test, and parameter rows persisted from the catalog UI; assignment is recorded separately",
+      "at": "2026-12-23T08:27:07.436Z"
+    },
+    {
+      "id": "uat.complete-unhandled",
+      "status": "FAIL",
+      "detail": "locator.waitFor: Timeout 20000ms exceeded.\nCall log:\n  - waiting for getByLabel('Pending result').locator('option').filter({ hasText: 'UAT Patient mxzuy8fi' }).first() to be visible\n\n    at run (C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\e2e\\fresh-tenant-uat-complete.mjs:316:78)",
+      "at": "2026-12-23T08:28:07.623Z"
+    },
+    {
+      "id": "workflow.sample-db",
+      "status": "PASS",
+      "detail": "Re-read after receiving desk settled: ORD-20261223-0001-GOLD-01=RECEIVED_IN_LAB",
+      "at": "2026-12-23T08:38:11.689Z"
+    },
+    {
+      "id": "workflow.results-ui",
+      "status": "PASS",
+      "detail": "Technician entered 92 and approved the custom analyte",
+      "at": "2026-12-23T08:38:49.224Z"
+    },
+    {
+      "id": "workflow.pathologist-db",
+      "status": "PASS",
+      "detail": "lab_results: PATHOLOGIST_VERIFIED/Dr UAT Pathologist mxzuy8fi",
+      "at": "2026-12-23T08:39:16.620Z"
+    },
+    {
+      "id": "workflow.report-generate",
+      "status": "PASS",
+      "detail": "Report generated with verify token",
+      "at": "2026-12-23T08:39:24.615Z"
+    },
+    {
+      "id": "independent.db-clinical",
+      "status": "PASS",
+      "detail": "patient=UAT Patient mxzuy8fi order=ORD-20261223-0001/COMPLETED sample=RECEIVED_IN_LAB result=PATHOLOGIST_VERIFIED invoice=INV-20261223-0001/PAID",
+      "at": "2026-12-23T08:46:54.849Z"
+    },
+    {
+      "id": "independent.db-config",
+      "status": "PASS",
+      "detail": "DB brandingName=UAT Brand mxzuy8fi reportTemplate=DETAILED brandingNabl=(empty) gstin=27AABCT1332L000",
+      "at": "2026-12-23T08:46:54.850Z"
+    },
+    {
+      "id": "config.nabl-after-settings-save",
+      "status": "FAIL",
+      "detail": "Current DB branding.nablRegNo=(empty) configuration.branding.nablRegNo=(empty)",
+      "at": "2026-12-23T08:46:54.850Z"
+    },
+    {
+      "id": "hidden.alp-on-custom-test",
+      "status": "FAIL",
+      "detail": "Custom test parameters: ALP, UAT Glucose Fasting mxzuy8fi",
+      "at": "2026-12-23T08:46:54.851Z"
+    },
+    {
+      "id": "independent.api-config",
+      "status": "PASS",
+      "detail": "API brandingName=UAT Brand mxzuy8fi reportTemplate=DETAILED nabl=(empty) plan=STARTER refundsFeature=false",
+      "at": "2026-12-23T08:47:08.133Z"
+    },
+    {
+      "id": "independent.public-tenant-list",
+      "status": "PASS",
+      "detail": "Public GET /tenants includes new tenant=true count=10",
+      "at": "2026-12-23T08:47:09.505Z"
+    },
+    {
+      "id": "isolation.demo-cannot-read-new-patient",
+      "status": "PASS",
+      "detail": "Demo token GET new patient HTTP 404",
+      "at": "2026-12-23T08:47:14.892Z"
+    },
+    {
+      "id": "isolation.demo-cannot-download-new-pdf",
+      "status": "PASS",
+      "detail": "Demo token download new report HTTP 404",
+      "at": "2026-12-23T08:47:14.892Z"
+    },
+    {
+      "id": "isolation.new-tenant-patient-list",
+      "status": "PASS",
+      "detail": "New tenant patient list leak count=0",
+      "at": "2026-12-23T08:47:14.893Z"
+    },
+    {
+      "id": "pdf.matches-new-tenant-template",
+      "status": "FAIL",
+      "detail": "brand=true nabl=false patient=true custom=true alp=true pathologist=true leakedOtherLab=false ageBroken=true template=DETAILED",
+      "at": "2026-12-23T08:47:19.241Z"
+    },
+    {
+      "id": "pdf.nabl-printed",
+      "status": "FAIL",
+      "detail": "PDF does not contain UAT-NABL-MXZUY8FI",
+      "at": "2026-12-23T08:47:19.241Z"
+    },
+    {
+      "id": "pdf.signature-identity",
+      "status": "PASS",
+      "detail": "PDF contains fresh-tenant pathologist identity",
+      "at": "2026-12-23T08:47:19.241Z"
+    },
+    {
+      "id": "pdf.alp-contamination",
+      "status": "FAIL",
+      "detail": "Authorized PDF includes starter parameter ALP on the custom test",
+      "at": "2026-12-23T08:47:19.241Z"
+    },
+    {
+      "id": "pdf.age-format",
+      "status": "FAIL",
+      "detail": "PDF age is malformed",
+      "at": "2026-12-23T08:47:19.241Z"
+    },
+    {
+      "id": "workflow.qr-verify",
+      "status": "PASS",
+      "detail": "Signed verify valid=true",
+      "at": "2026-12-23T08:47:20.917Z"
+    },
+    {
+      "id": "workflow.qr-unsigned-rejected",
+      "status": "PASS",
+      "detail": "Unsigned valid=false",
+      "at": "2026-12-23T08:47:20.917Z"
+    },
+    {
+      "id": "persistence.reload-settings",
+      "status": "PASS",
+      "detail": "After waiting for config HTTP 200: branding=UAT Brand mxzuy8fi template=DETAILED nabl=(empty) headerHasBrand=true",
+      "at": "2026-12-23T08:47:51.239Z"
+    },
+    {
+      "id": "workflow.refund-db",
+      "status": "PASS",
+      "detail": "order=CANCELLED/PAID invoice=CANCELLED refunded=53100 refunds=[{\"amount_minor\":\"53100\",\"status\":\"PENDING\",\"reason\":\"Order cancelled: UAT independent paid-order cancel\"}]",
+      "at": "2026-12-23T08:48:39.696Z"
+    },
+    {
+      "id": "workflow.refund-completed",
+      "status": "FAIL",
+      "detail": "Refund rows exist but none are COMPLETED: [{\"amount_minor\":\"53100\",\"status\":\"PENDING\",\"reason\":\"Order cancelled: UAT independent paid-order cancel\"}]. No product path updates cashier_refunds to COMPLETED.",
+      "at": "2026-12-23T08:48:39.697Z"
+    },
+    {
+      "id": "hidden.starter-catalog-on-booking",
+      "status": "FAIL",
+      "detail": "GET /orders/catalog tests=Complete Blood Count (CBC), Electrolytes, Glucose (Fasting), KFT Panel, LFT Panel, Lipid Profile, Thyroid Profile, UAT Glucose mxzuy8fi",
+      "at": "2026-12-23T08:49:39.307Z"
+    },
+    {
+      "id": "hidden.shared-starter-catalog-visible",
+      "status": "FAIL",
+      "detail": "Fresh tenant catalog still contains shared starter tests: Complete Blood Count (CBC), Electrolytes, Glucose (Fasting), KFT Panel, LFT Panel, Lipid Profile, Thyroid Profile",
+      "at": "2026-12-23T08:49:39.308Z"
+    },
+    {
+      "id": "isolation.header-swap-blocked",
+      "status": "PASS",
+      "detail": "JWT tenant with x-tenant-id=demo HTTP 200; returned name=UAT Patient mxzuy8fi tenant=unspecified",
+      "at": "2026-12-23T08:49:40.607Z"
+    },
+    {
+      "id": "hidden.login-default-branding",
+      "status": "FAIL",
+      "detail": "Login heading after selecting new tenant: \"DiagLab\"; DiagLab visible=true",
+      "at": "2026-12-23T08:49:51.776Z"
+    },
+    {
+      "id": "hidden.starter-catalog-on-booking-ui",
+      "status": "FAIL",
+      "detail": "Booking UI after wait: LFT Panel=true custom=true CBC=true",
+      "at": "2026-12-23T08:50:03.926Z"
+    },
+    {
+      "id": "config.test-price-ui",
+      "status": "FAIL",
+      "detail": "Catalog loaded departments=true; price editor controls=0",
+      "at": "2026-12-23T08:50:11.040Z"
+    },
+    {
+      "id": "config.staff-ui",
+      "status": "FAIL",
+      "detail": "Staff list loaded receptionist=true; create-staff control=false",
+      "at": "2026-12-23T08:50:16.632Z"
+    },
+    {
+      "id": "workflow.refund-ui",
+      "status": "FAIL",
+      "detail": "View bills after load shows cancel=false refund patient=true cancelled=true",
+      "at": "2026-12-23T08:50:26.707Z"
+    },
+    {
+      "id": "workflow.qr-page-result",
+      "status": "PASS",
+      "detail": "DIAGLAB · REPORT AUTHENTICITY Public verification Confirm this report was issued by the laboratory. Issued by the lab — current version The QR code matches a report version issued by the laboratory LIS. To confirm the PDF you hold was not altered, check it below. Order ORD-202612",
+      "at": "2026-12-23T08:51:03.934Z"
+    },
+    {
+      "id": "workflow.qr-page-branding",
+      "status": "FAIL",
+      "detail": "QR verify page branding says DIAGLAB",
+      "at": "2026-12-23T08:51:03.935Z"
+    },
+    {
+      "id": "config.report-template-create",
+      "status": "FAIL",
+      "detail": "No lab UI or tenant API creates a custom report template. The only templates are STANDARD and DETAILED, auto-seeded on first catalog fetch.",
+      "at": "2026-12-23T08:51:03.935Z"
+    }
+  ],
+  "failures": [
+    {
+      "id": "onboarding.password-ui-policy",
+      "status": "FAIL",
+      "detail": "Signup password field minLength is 8; API create policy is 12 characters",
+      "at": "2026-12-23T08:15:56.665Z"
+    },
+    {
+      "id": "onboarding.success-redirect",
+      "status": "FAIL",
+      "detail": "Success screen says it is redirecting, but the browser stayed on http://127.0.0.1:5173/signup",
+      "at": "2026-12-23T08:16:14.123Z"
+    },
+    {
+      "id": "hidden.auto-seed-on-first-catalog-fetch",
+      "status": "FAIL",
+      "detail": "First GET /orders/catalog seeded 7 departments and 2 report templates from the shared starter definition: Biochemistry, Electrolytes, Hematology, Kidney Function Test (KFT), Lipid Profile, Liver Function Test (LFT), Thyroid Profile",
+      "at": "2026-12-23T08:17:18.243Z"
+    },
+    {
+      "id": "hidden.default-gstin",
+      "status": "FAIL",
+      "detail": "New tenant finance.labGstin=27AABCT1332L000 gst=18",
+      "at": "2026-12-23T08:19:28.477Z"
+    },
+    {
+      "id": "config.settings-labels-unassociated",
+      "status": "FAIL",
+      "detail": "25 tenant-settings labels are not associated with their inputs",
+      "at": "2026-12-23T08:19:59.577Z"
+    },
+    {
+      "id": "hidden.cached-branch-satellite",
+      "status": "FAIL",
+      "detail": "Leftover localStorage diaglab_active_branch=satellite switched the new lab booking form to HOME_COLLECTION",
+      "at": "2026-12-23T08:21:12.287Z"
+    },
+    {
+      "id": "uat.complete-unhandled",
+      "status": "FAIL",
+      "detail": "locator.waitFor: Timeout 20000ms exceeded.\nCall log:\n  - waiting for getByLabel('Pending result').locator('option').filter({ hasText: 'UAT Patient mxzuy8fi' }).first() to be visible\n\n    at run (C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\e2e\\fresh-tenant-uat-complete.mjs:316:78)",
+      "at": "2026-12-23T08:28:07.623Z"
+    },
+    {
+      "id": "config.nabl-after-settings-save",
+      "status": "FAIL",
+      "detail": "Current DB branding.nablRegNo=(empty) configuration.branding.nablRegNo=(empty)",
+      "at": "2026-12-23T08:46:54.850Z"
+    },
+    {
+      "id": "hidden.alp-on-custom-test",
+      "status": "FAIL",
+      "detail": "Custom test parameters: ALP, UAT Glucose Fasting mxzuy8fi",
+      "at": "2026-12-23T08:46:54.851Z"
+    },
+    {
+      "id": "pdf.matches-new-tenant-template",
+      "status": "FAIL",
+      "detail": "brand=true nabl=false patient=true custom=true alp=true pathologist=true leakedOtherLab=false ageBroken=true template=DETAILED",
+      "at": "2026-12-23T08:47:19.241Z"
+    },
+    {
+      "id": "pdf.nabl-printed",
+      "status": "FAIL",
+      "detail": "PDF does not contain UAT-NABL-MXZUY8FI",
+      "at": "2026-12-23T08:47:19.241Z"
+    },
+    {
+      "id": "pdf.alp-contamination",
+      "status": "FAIL",
+      "detail": "Authorized PDF includes starter parameter ALP on the custom test",
+      "at": "2026-12-23T08:47:19.241Z"
+    },
+    {
+      "id": "pdf.age-format",
+      "status": "FAIL",
+      "detail": "PDF age is malformed",
+      "at": "2026-12-23T08:47:19.241Z"
+    },
+    {
+      "id": "workflow.refund-completed",
+      "status": "FAIL",
+      "detail": "Refund rows exist but none are COMPLETED: [{\"amount_minor\":\"53100\",\"status\":\"PENDING\",\"reason\":\"Order cancelled: UAT independent paid-order cancel\"}]. No product path updates cashier_refunds to COMPLETED.",
+      "at": "2026-12-23T08:48:39.697Z"
+    },
+    {
+      "id": "hidden.starter-catalog-on-booking",
+      "status": "FAIL",
+      "detail": "GET /orders/catalog tests=Complete Blood Count (CBC), Electrolytes, Glucose (Fasting), KFT Panel, LFT Panel, Lipid Profile, Thyroid Profile, UAT Glucose mxzuy8fi",
+      "at": "2026-12-23T08:49:39.307Z"
+    },
+    {
+      "id": "hidden.shared-starter-catalog-visible",
+      "status": "FAIL",
+      "detail": "Fresh tenant catalog still contains shared starter tests: Complete Blood Count (CBC), Electrolytes, Glucose (Fasting), KFT Panel, LFT Panel, Lipid Profile, Thyroid Profile",
+      "at": "2026-12-23T08:49:39.308Z"
+    },
+    {
+      "id": "hidden.login-default-branding",
+      "status": "FAIL",
+      "detail": "Login heading after selecting new tenant: \"DiagLab\"; DiagLab visible=true",
+      "at": "2026-12-23T08:49:51.776Z"
+    },
+    {
+      "id": "hidden.starter-catalog-on-booking-ui",
+      "status": "FAIL",
+      "detail": "Booking UI after wait: LFT Panel=true custom=true CBC=true",
+      "at": "2026-12-23T08:50:03.926Z"
+    },
+    {
+      "id": "config.test-price-ui",
+      "status": "FAIL",
+      "detail": "Catalog loaded departments=true; price editor controls=0",
+      "at": "2026-12-23T08:50:11.040Z"
+    },
+    {
+      "id": "config.staff-ui",
+      "status": "FAIL",
+      "detail": "Staff list loaded receptionist=true; create-staff control=false",
+      "at": "2026-12-23T08:50:16.632Z"
+    },
+    {
+      "id": "workflow.refund-ui",
+      "status": "FAIL",
+      "detail": "View bills after load shows cancel=false refund patient=true cancelled=true",
+      "at": "2026-12-23T08:50:26.707Z"
+    },
+    {
+      "id": "workflow.qr-page-branding",
+      "status": "FAIL",
+      "detail": "QR verify page branding says DIAGLAB",
+      "at": "2026-12-23T08:51:03.935Z"
+    },
+    {
+      "id": "config.report-template-create",
+      "status": "FAIL",
+      "detail": "No lab UI or tenant API creates a custom report template. The only templates are STANDARD and DETAILED, auto-seeded on first catalog fetch.",
+      "at": "2026-12-23T08:51:03.935Z"
+    }
+  ],
+  "notes": [
+    "Continuation started after the first pass stopped on unlabeled tenant-settings fields.",
+    "Test price was completed through the catalog API after the UI left the new test at 0.",
+    "Reference ranges were confirmed/saved through the catalog API.",
+    "Staff accounts were created through POST /auth/register because the lab UI has no staff-creation screen.",
+    "Billing UI cancel controls were not reachable; cancel API status=200",
+    "Completion pass retried settings save, catalog assignment, sample processing, PDF, QR, and refunds on the same fresh tenant.",
+    "The first billing check ran while the cashier button still showed Processing; the later database re-read is the persistence result.",
+    "HTTP 200 on the header-swap probe is expected: authenticated lab users cannot change tenant with x-tenant-id.",
+    "Custom parameter assignment required the catalog API after the UI assign step did not persist.",
+    "The first sample scan used UHID-00 because the barcode scraper matched the patient UHID on the sticker, not the tube barcode.",
+    "The receiving check ran before the rapid-scan mutation finished; the later database re-read is the persistence result.",
+    "Paid-order cancel is not reachable from View bills, and paid bills leave the Collect payment queue. Independent verification cancelled the paid order through POST /orders/:id/cancel, the same API the billing desk uses."
+  ],
+  "artifacts": {
+    "tenantsBefore": [
+      "demo",
+      "apollo",
+      "dcb4d6e9-8db5-4b5a-9f55-f2872c752a48",
+      "0463d0e1-c088-4311-bd77-764f69481e71",
+      "108c0378-4166-4f62-bc23-51db8da3a0bb",
+      "a9054e1c-bb1c-43d6-ba4a-2c21620d15e3",
+      "e82bacbd-28cf-43c7-965d-19d1fae2a134",
+      "4d0f83dd-c230-4ece-99ee-da85ee2dc731",
+      "135c9543-6959-407d-889e-cc5d3253a594"
+    ],
+    "01-short-password-signup": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\01-short-password-signup.png",
+    "02-signup-step1": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\02-signup-step1.png",
+    "03-signup-step4": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\03-signup-step4.png",
+    "04-signup-success": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\04-signup-success.png",
+    "tenantRow": {
+      "id": "uatftmxzuy8fi",
+      "subdomain": "uatftmxzuy8fi",
+      "name": "UAT Fresh Lab mxzuy8fi",
+      "plan": "STARTER",
+      "subscription_status": "ACTIVE"
+    },
+    "catalogBeforeAnyFetch": {
+      "departments": [],
+      "tests": [],
+      "templates": []
+    },
+    "05-admin-login": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\05-admin-login.png",
+    "afterFirstOrderCatalog": {
+      "httpStatus": 200,
+      "testNames": [
+        "Complete Blood Count (CBC)",
+        "Electrolytes",
+        "Glucose (Fasting)",
+        "KFT Panel",
+        "LFT Panel",
+        "Lipid Profile",
+        "Thyroid Profile"
+      ],
+      "departments": [
+        {
+          "id": "1fe4dfdb-f7e6-4d92-babd-cfe06efb6e51",
+          "name": "Biochemistry"
+        },
+        {
+          "id": "0d869fbb-0fac-4c58-ac5d-f8a971400f75",
+          "name": "Electrolytes"
+        },
+        {
+          "id": "0afce8e9-f969-4a6d-bd56-827649d48177",
+          "name": "Hematology"
+        },
+        {
+          "id": "c7b8c10e-524a-4361-ae1a-190626df8d62",
+          "name": "Kidney Function Test (KFT)"
+        },
+        {
+          "id": "1f56a6b5-e178-4f7f-bda9-57b542801c46",
+          "name": "Lipid Profile"
+        },
+        {
+          "id": "dc15062a-5531-40ac-b118-78cf15100ac7",
+          "name": "Liver Function Test (LFT)"
+        },
+        {
+          "id": "ada3c9ef-6ffb-420e-83aa-d3a5cdabdbcc",
+          "name": "Thyroid Profile"
+        }
+      ],
+      "templates": [
+        {
+          "id": "4c9a0c83-8134-4c0b-b7c4-8c50bbfbdd21",
+          "template_type": "DETAILED",
+          "name": "Detailed Lab Report"
+        },
+        {
+          "id": "3b2c3c00-1a4f-4bd6-87dd-022c86d3b5a3",
+          "template_type": "STANDARD",
+          "name": "Standard Lab Report"
+        }
+      ]
+    },
+    "99-unhandled-failure": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\99-unhandled-failure.png",
+    "defaultFinance": {
+      "defaultGstPercent": 18,
+      "labGstin": "27AABCT1332L000",
+      "currencyCode": "INR",
+      "invoicePrefix": "INV",
+      "placeOfSupply": ""
+    },
+    "05b-login-branding-after-select": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\05b-login-branding-after-select.png",
+    "06-tenant-settings-before-save": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\06-tenant-settings-before-save.png",
+    "07-tenant-settings-after-save": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\07-tenant-settings-after-save.png",
+    "tenantConfig": {
+      "brandingName": "UAT Fresh Lab mxzuy8fi",
+      "reportTemplate": "STANDARD",
+      "nablRegNo": "UAT-NABL-MXZUY8FI",
+      "labHeaderAddress": "UAT Street mxzuy8fi, Independent City"
+    },
+    "ranges": [
+      {
+        "gender": "ALL",
+        "normal_min": "70",
+        "normal_max": "110"
+      }
+    ],
+    "09-permissions-no-create-staff": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\09-permissions-no-create-staff.png",
+    "10-pathologist-signature": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\10-pathologist-signature.png",
+    "11-branch-satellite-cached": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\11-branch-satellite-cached.png",
+    "12-order-cart": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\12-order-cart.png",
+    "13-barcodes": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\13-barcodes.png",
+    "clinicalOrder": {
+      "patient": {
+        "id": "30dc1645-7654-4b82-9d09-2942539514a4",
+        "name": "UAT Patient mxzuy8fi",
+        "phone": "9713729070",
+        "tenant_id": "uatftmxzuy8fi"
+      },
+      "order": {
+        "id": "6e631521-decc-4917-96c5-58af98758e3c",
+        "order_number": "ORD-20261223-0001",
+        "status": "BOOKED",
+        "collection_type": "WALK_IN",
+        "patient_id": "30dc1645-7654-4b82-9d09-2942539514a4"
+      },
+      "barcodes": [
+        "UHID-00"
+      ],
+      "barcode": "UHID-00"
+    },
+    "14-billing-queue": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\14-billing-queue.png",
+    "15-billing-paid": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\15-billing-paid.png",
+    "invoice": null,
+    "16-sample-collected": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\16-sample-collected.png",
+    "17-sample-received": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\17-sample-received.png",
+    "samples": [
+      {
+        "barcode": "ORD-20261223-0001-GOLD-01",
+        "status": "PENDING_COLLECTION"
+      }
+    ],
+    "verifyUrl": "",
+    "pdf": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\authorized-report.pdf",
+    "pdfTextPreview": "NABL UAT Brand mxzuy8fiAccurate | Caring | Instant\r\nNABL Accredited · ISO 15189:2022 Compliant\r\nName: UAT Patient mxzuy8fi\r\nPatient ID: UHID-000001\r\nRef By: Self / Direct\r\nReported: 23-12-2026 14:09\r\nLab ID: ORD-20261223-0001\r\nCollected: 23-12-2026 13:57\r\nSample Quality: Adequate\r\nAge/Gender: 40 Y ears / MALE\r\nStatus: Final\r\nReceived: 23-12-2026 13:57\r\nPhone: 9713729070\r\nUAT CHEMISTRY MXZUY8FI\r\nUAT GLUCOSE MXZUY8FI\r\nSpecimen: BLOOD    Method: IFCC (AMP buffer)\r\nParameter Result Unit Biological Ref. Interval Method\r\nALP 92 U/L 44 - 147 IFCC (AMP buffer)\r\nUAT Glucose Fasting mxzuy8fi 92 mg/dL 70 - 110\r\n------------------ End Of Report ------------------\r\nScan QR to verify report authenticity\r\nDo not trust a report without a valid QR check.\r\nVerify online · localhost:5173\r\n[Verified by Lab Tech]\r\nMedical Lab Tech\r\n(DMLT, BMLT)\r\nMD Pathologist\r\nDr UAT Pathologist mxzuy8fi (UAT -LIC-MXZUY8FI)\r\ne-Signature on file\r\nProcessed At: UAT Brand mxzuy8fi Dr UAT Pathologist mxzuy8fi (UAT -LIC-MXZUY8FI) Page 1 of 1\r\nH-High   L- Low\r\nThis is a computer Generated medical diagnostic report that has been validated by Authorized medical practitioner/Doctor, the report does not need physical signature.\r\n",
+    "21-refund": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\21-refund.png",
+    "refund": {
+      "payStatus": 400,
+      "refunds": [],
+      "order": {
+        "status": "CANCELLED"
+      }
+    },
+    "isolationDb": {
+      "custom_tests": "1",
+      "templates": "2",
+      "shared_template_ids": "0"
+    },
+    "settingsPut": {
+      "status": 200,
+      "requestBrand": "UAT Brand mxzuy8fi",
+      "requestTemplate": "DETAILED",
+      "responseBrand": "UAT Brand mxzuy8fi",
+      "responseTemplate": "DETAILED"
+    },
+    "22-settings-retry": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\22-settings-retry.png",
+    "catalogTestOptions": [
+      "No tests in this department"
+    ],
+    "analyteOptions": [],
+    "23-catalog-assign": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\23-catalog-assign.png",
+    "24-unfiltered-catalog": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\24-unfiltered-catalog.png",
+    "25-sample-collected-retry": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\25-sample-collected-retry.png",
+    "26-sample-received-retry": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\26-sample-received-retry.png",
+    "99-complete-failure": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\99-complete-failure.png",
+    "99-finish-failure": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\99-finish-failure.png",
+    "27-results-approved": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\27-results-approved.png",
+    "28-pathologist-verified": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\28-pathologist-verified.png",
+    "29-qr-verify": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\29-qr-verify.png",
+    "refundPayRetry": {
+      "status": 400,
+      "message": "Invalid input: expected number, received undefined"
+    },
+    "independentDb": {
+      "brandingName": "UAT Brand mxzuy8fi",
+      "reportTemplate": "DETAILED",
+      "brandingNabl": "",
+      "configNabl": "",
+      "gstin": "27AABCT1332L000",
+      "assignments": [
+        {
+          "name": "ALP",
+          "unit": "U/L"
+        },
+        {
+          "name": "UAT Glucose Fasting mxzuy8fi",
+          "unit": "mg/dL"
+        }
+      ],
+      "profile": {
+        "full_name": "Dr UAT Pathologist mxzuy8fi",
+        "medical_license_number": "UAT-LIC-MXZUY8FI"
+      },
+      "report": {
+        "hasToken": true,
+        "preliminary": false
+      },
+      "clinical": {
+        "patient": {
+          "name": "UAT Patient mxzuy8fi",
+          "phone": "9713729070",
+          "tenant_id": "uatftmxzuy8fi"
+        },
+        "order": {
+          "order_number": "ORD-20261223-0001",
+          "status": "COMPLETED",
+          "payment_status": "PAID",
+          "collection_type": "WALK_IN"
+        },
+        "sample": {
+          "barcode": "ORD-20261223-0001-GOLD-01",
+          "status": "RECEIVED_IN_LAB"
+        },
+        "result": {
+          "status": "PATHOLOGIST_VERIFIED",
+          "pathologist_name": "Dr UAT Pathologist mxzuy8fi",
+          "pathologist_license": "UAT-LIC-MXZUY8FI"
+        },
+        "invoice": {
+          "invoice_number": "INV-20261223-0001",
+          "status": "PAID",
+          "paid_amount_minor": "53100",
+          "net_amount_minor": "53100"
+        }
+      },
+      "refundOrder": {
+        "order_number": "ORD-20261223-0005",
+        "status": "BOOKED",
+        "payment_status": "PAID"
+      },
+      "refundInvoice": {
+        "invoice_number": "INV-20261223-0003",
+        "status": "PAID",
+        "paid_amount_minor": "53100"
+      }
+    },
+    "33-login-independent": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\33-login-independent.png",
+    "31-settings-reload": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\31-settings-reload.png",
+    "34-catalog-independent": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\34-catalog-independent.png",
+    "32-refund-history": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\32-refund-history.png",
+    "35-refund-collect": "C:\\Users\\anurag.yadav\\Desktop\\proj\\lis\\docs\\engineering\\fresh-tenant-uat\\UAT-FT-20261223-mxzuy8fi\\35-refund-collect.png",
+    "independentCancel": {
+      "status": 200,
+      "body": {
+        "success": true,
+        "data": {
+          "orderId": "3c170e2e-6f2e-4e2c-83bf-34fe4c6175e3",
+          "status": "CANCELLED",
+          "walletRefundMinor": 0,
+          "cashierRefundMinor": 53100
+        }
+      }
+    }
+  },
+  "finishedAt": "2026-12-23T08:40:27.528Z",
+  "summary": {
+    "pass": 48,
+    "fail": 23,
+    "total": 71
+  },
+  "updatedAt": "2026-12-23T08:51:03.935Z",
+  "continuedAt": "2026-12-23T08:19:11.315Z",
+  "completedAt": "2026-12-23T08:28:07.857Z"
+}

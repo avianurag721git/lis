@@ -93,7 +93,37 @@ export type InvoiceListItem = {
   netAmountMinor: number;
   paidAmountMinor: number;
   dueAmountMinor: number;
+  refundedAmountMinor: number;
+  orderStatus: string;
+  pendingRefunds: number;
   createdAt: string;
+};
+
+export const REFUND_METHODS = ["CASH", "UPI", "CARD", "BANK_TRANSFER"] as const;
+export type RefundMethod = (typeof REFUND_METHODS)[number];
+export type RefundStatus = "PENDING" | "COMPLETED" | "REJECTED";
+
+export type CashierRefund = {
+  id: string;
+  invoiceId: string;
+  invoiceNumber: string | null;
+  orderId: string;
+  orderNumber: string | null;
+  patientName: string | null;
+  amountMinor: number;
+  reason: string;
+  status: RefundStatus;
+  method: RefundMethod | null;
+  disbursementReference: string | null;
+  createdByUserId: string;
+  createdByName: string | null;
+  createdAt: string;
+  completedByUserId: string | null;
+  completedByName: string | null;
+  completedAt: string | null;
+  rejectedByUserId: string | null;
+  rejectedAt: string | null;
+  rejectionReason: string | null;
 };
 
 type ApiOk<T> = { success: true; data: T };
@@ -217,6 +247,34 @@ export const billingApi = {
       `/cashier/orders/${orderId}/payments`
     );
     return data.data.payments;
+  },
+
+  async refunds(params?: { status?: RefundStatus; orderId?: string }): Promise<CashierRefund[]> {
+    const { data } = await httpClient.get<ApiOk<{ refunds: CashierRefund[] }>>("/cashier/refunds", {
+      params: {
+        ...(params?.status ? { status: params.status } : {}),
+        ...(params?.orderId ? { orderId: params.orderId } : {})
+      }
+    });
+    return data.data.refunds;
+  },
+
+  async completeRefund(
+    refundId: string,
+    body: { method: RefundMethod; disbursementReference?: string | null }
+  ): Promise<{ refund: CashierRefund; alreadyCompleted: boolean }> {
+    const { data } = await httpClient.post<ApiOk<{ refund: CashierRefund; alreadyCompleted: boolean }>>(
+      `/cashier/refunds/${refundId}/complete`,
+      body
+    );
+    return data.data;
+  },
+
+  async rejectRefund(refundId: string, reason: string): Promise<CashierRefund> {
+    const { data } = await httpClient.post<ApiOk<{ refund: CashierRefund }>>(`/cashier/refunds/${refundId}/reject`, {
+      reason
+    });
+    return data.data.refund;
   },
 
   async downloadInvoicePdf(orderId: string): Promise<Blob> {

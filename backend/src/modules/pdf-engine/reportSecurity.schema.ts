@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS report_verifications (
   UNIQUE (tenant_id, order_id, version)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_report_verifications_token ON report_verifications (verify_token_hash);
+ALTER TABLE report_verifications ADD COLUMN IF NOT EXISTS template_version_id UUID NULL;
+ALTER TABLE report_verifications ADD COLUMN IF NOT EXISTS file_path TEXT NULL;
 
 CREATE TABLE IF NOT EXISTS patient_user_links (
   tenant_id TEXT NOT NULL,

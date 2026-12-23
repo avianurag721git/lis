@@ -249,7 +249,7 @@ export const PathologistPortal = (): JSX.Element => {
           ) : (
             <>
               <h2 className="card-title">
-                {selected.patientName} ({selected.patientUhid}) · {selected.patientAgeYears ?? "—"}Y /{" "}
+                {selected.patientName} ({selected.patientUhid}) · {selected.patientAgeCompact ?? (selected.patientAgeYears != null ? `${selected.patientAgeYears}Y` : "—")} /{" "}
                 {selected.patientGender ?? "—"}
               </h2>
               <p className="text-muted" style={{ marginTop: 0 }}>

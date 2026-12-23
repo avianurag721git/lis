@@ -73,7 +73,7 @@ async function provisionSuperAdminTenant() {
 
   const finance = {
     defaultGstPercent: 18,
-    labGstin: "27AABCT1332L000",
+    labGstin: "",
     currencyCode: "INR",
     invoicePrefix: "PLT",
     placeOfSupply: "Central HQ"
@@ -190,7 +190,9 @@ async function provisionSuperAdminTenant() {
     role: "SUPER_ADMIN",
     customPermissions: permissions,
     refreshTokenHash: null,
-    createdAt: new Date().toISOString()
+    createdAt: new Date().toISOString(),
+    isActive: true,
+    mustChangePassword: false
   };
 
   await upsertAuthUserInDatabase(superAdminUser, { updatePassword: true });

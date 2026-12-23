@@ -4,10 +4,10 @@ import { env } from "../../config/env";
 import { AppError } from "../../common/errors/AppError";
 import { HTTP_STATUS } from "../../common/constants/httpStatus";
 import { patientsRepository } from "../patients/patients.repository";
-import { reportTemplatesRepository } from "../report/reportTemplates.repository";
 import { maxDiscountPercentForRole } from "../auth/permissions";
 import { nextDailyNumber } from "../billing/sequence";
 import { ensureBillingSchema } from "../billing/billingSchema";
+import { auditService } from "../audit/audit.service";
 import {
   BookOrderInput,
   BookingActor,
@@ -148,13 +148,16 @@ const resolveTubeNeeds = async (client: DbClient, tenantId: string, input: BookO
         throw new AppError("testId required for TEST items", HTTP_STATUS.BAD_REQUEST, "TEST_ID_REQUIRED");
       }
       const result = await client.query(
-        `SELECT id, name, price_minor, COALESCE(sample_type, 'BLOOD') AS sample_type, COALESCE(tube_color, 'PURPLE') AS tube_color
+        `SELECT id, name, price_minor, is_active, COALESCE(sample_type, 'BLOOD') AS sample_type, COALESCE(tube_color, 'PURPLE') AS tube_color
          FROM tests WHERE tenant_id = $1 AND id = $2 LIMIT 1`,
         [tenantId, item.testId]
       );
       const test = result.rows[0];
       if (!test) {
         throw new AppError(`Test not found: ${item.testId}`, HTTP_STATUS.NOT_FOUND, "TEST_NOT_FOUND");
+      }
+      if (test.is_active === false) {
+        throw new AppError(`Test "${test.name}" is inactive and cannot be booked.`, HTTP_STATUS.CONFLICT, "TEST_INACTIVE");
       }
       if (!(Number(test.price_minor) > 0)) {
         throw new AppError(
@@ -213,17 +216,58 @@ const resolveTubeNeeds = async (client: DbClient, tenantId: string, input: BookO
   return { lines, tubes: Array.from(tubeMap.values()) };
 };
 
+type BookedOrder = {
+  order: OrderBooking;
+  items: OrderItem[];
+  samples: Sample[];
+  patient: Awaited<ReturnType<typeof patientsRepository.getById>>;
+  barcodeStickerPayloads: BarcodeStickerPayload[];
+};
+
+const loadOrderByIdempotencyKey = async (
+  client: DbClient,
+  tenantId: string,
+  idempotencyKey: string
+): Promise<BookedOrder | null> => {
+  const orderRow = (
+    await client.query(`SELECT * FROM order_bookings WHERE tenant_id = $1 AND idempotency_key = $2 LIMIT 1`, [
+      tenantId,
+      idempotencyKey
+    ])
+  ).rows[0];
+  if (!orderRow) return null;
+  const order = mapOrder(orderRow);
+  const items = (
+    await client.query(`SELECT * FROM order_items WHERE tenant_id = $1 AND order_id = $2 ORDER BY created_at ASC`, [
+      tenantId,
+      order.id
+    ])
+  ).rows.map(mapItem);
+  const samples = (
+    await client.query(`SELECT * FROM samples WHERE tenant_id = $1 AND order_id = $2 ORDER BY created_at ASC`, [
+      tenantId,
+      order.id
+    ])
+  ).rows.map(mapSample);
+  const patient = await patientsRepository.getById(tenantId, order.patientId);
+  return { order, items, samples, patient, barcodeStickerPayloads: buildBarcodeStickerPayloads(order, samples, patient) };
+};
+
 export const ordersService = {
-  async book(tenantId: string, userId: string, input: BookOrderInput, actor?: BookingActor): Promise<{
-    order: OrderBooking;
-    items: OrderItem[];
-    samples: Sample[];
-    patient: Awaited<ReturnType<typeof patientsRepository.getById>>;
-    barcodeStickerPayloads: BarcodeStickerPayload[];
-  }> {
+  async book(
+    tenantId: string,
+    userId: string,
+    input: BookOrderInput,
+    actor?: BookingActor,
+    idempotencyKey?: string | null
+  ): Promise<BookedOrder & { replayed: boolean }> {
     ensurePg();
     if (!input.items?.length) {
       throw new AppError("At least one order item is required", HTTP_STATUS.BAD_REQUEST, "ITEMS_REQUIRED");
+    }
+    if (idempotencyKey) {
+      const replay = await loadOrderByIdempotencyKey(db, tenantId, idempotencyKey);
+      if (replay) return { ...replay, replayed: true };
     }
 
     let patientId = input.patientId;
@@ -237,7 +281,13 @@ export const ordersService = {
       }
     }
 
-    const booked = await db.transaction(async (client) => {
+    const booked = await db.transaction(async (client): Promise<BookedOrder & { replayed: boolean }> => {
+      if (idempotencyKey) {
+        // Serialises concurrent retries of the same key; the loser sees the winner's order.
+        await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`order-book:${tenantId}:${idempotencyKey}`]);
+        const replay = await loadOrderByIdempotencyKey(client, tenantId, idempotencyKey);
+        if (replay) return { ...replay, replayed: true };
+      }
       const { lines: rawLines, tubes } = await resolveTubeNeeds(client, tenantId, input);
       let lines = rawLines;
 
@@ -295,8 +345,8 @@ export const ordersService = {
         `INSERT INTO order_bookings
          (id, tenant_id, order_number, patient_id, collection_type, franchisee_id,
           subtotal_minor, tax_minor, discount_minor, net_amount_minor, status, created_by_user_id,
-          referred_doctor, referral_doctor_id, payment_status, tax_rate_percent)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'BOOKED',$11,$12,$13,$14,$15)`,
+          referred_doctor, referral_doctor_id, payment_status, tax_rate_percent, idempotency_key)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'BOOKED',$11,$12,$13,$14,$15,$16)`,
         [
           orderId,
           tenantId,
@@ -312,7 +362,8 @@ export const ordersService = {
           referredDoctorName,
           referralDoctorId,
           paymentStatus,
-          taxRate
+          taxRate,
+          idempotencyKey ?? null
         ]
       );
 
@@ -371,7 +422,10 @@ export const ordersService = {
         }
       }
 
-      const orderRow = await client.query(`SELECT * FROM order_bookings WHERE id = $1`, [orderId]);
+      const orderRow = await client.query(`SELECT * FROM order_bookings WHERE tenant_id = $1 AND id = $2`, [
+        tenantId,
+        orderId
+      ]);
       const patient = await patientsRepository.getById(tenantId, patientId!);
       const order = mapOrder(orderRow.rows[0]);
       return {
@@ -379,10 +433,12 @@ export const ordersService = {
         items,
         samples,
         patient,
-        barcodeStickerPayloads: buildBarcodeStickerPayloads(order, samples, patient)
+        barcodeStickerPayloads: buildBarcodeStickerPayloads(order, samples, patient),
+        replayed: false
       };
     });
 
+    if (booked.replayed) return booked;
     if (input.referralDoctorId) {
       const { referralDoctorsService } = await import("../referral-doctors/referralDoctors.service.js");
       await referralDoctorsService.recordUsage(tenantId, input.referralDoctorId);
@@ -395,15 +451,11 @@ export const ordersService = {
     packages: Array<{ id: string; name: string; code: string | null; priceMinor: number }>;
   }> {
     ensurePg();
-    try {
-      await reportTemplatesRepository.ensureDefaultCatalogForTenant(tenantId);
-    } catch {
-      // catalog seed optional if templates already present / schema lag
-    }
+    // Read-only: booking lists what the lab configured. Retired tests are not offered for new orders.
     const tests = await db.query(
       `SELECT id, department_id, name, code, price_minor,
               COALESCE(sample_type, 'BLOOD') AS sample_type, COALESCE(tube_color, 'PURPLE') AS tube_color
-       FROM tests WHERE tenant_id = $1 ORDER BY name ASC`,
+       FROM tests WHERE tenant_id = $1 AND is_active ORDER BY name ASC`,
       [tenantId]
     );
     const packages = await db.query(
@@ -442,7 +494,7 @@ export const ordersService = {
     const orders = await db.query(
       `SELECT o.*, p.name AS patient_name, p.phone AS patient_phone, o.collection_address
        FROM order_bookings o
-       JOIN patients p ON p.id = o.patient_id
+       JOIN patients p ON p.id = o.patient_id AND p.tenant_id = o.tenant_id
        WHERE o.tenant_id = $1 AND o.collection_type = 'HOME_COLLECTION' AND o.status IN ('BOOKED', 'IN_PROGRESS')
        ORDER BY o.created_at DESC
        LIMIT 100`,
@@ -614,7 +666,16 @@ export const samplesService = {
       sample.order_id,
       tenantId
     ]);
-    return mapSample(updated.rows[0]);
+    const collected = mapSample(updated.rows[0]);
+    auditService.log({
+      userId,
+      tenantId,
+      action: "UPDATE",
+      entity: "sample",
+      entityId: collected.id,
+      metadata: { barcode: collected.barcode, status: collected.status, orderId: collected.orderId }
+    });
+    return collected;
   },
 
   async transit(
@@ -702,7 +763,25 @@ export const samplesService = {
           [tenantId, sample.id, userId, input.rejectionReason!.trim()]
         );
 
-    return mapSample(updated.rows[0]);
+    const mapped = mapSample(updated.rows[0]);
+    if (accept) {
+      const { labResultService } = await import("../lab-results/labResult.service.js");
+      await labResultService.activateProcessingForOrder(tenantId, sample.order_id, userId);
+    }
+    auditService.log({
+      userId,
+      tenantId,
+      action: "UPDATE",
+      entity: "sample",
+      entityId: mapped.id,
+      metadata: {
+        barcode: mapped.barcode,
+        status: mapped.status,
+        orderId: mapped.orderId,
+        rejectionReason: mapped.rejectionReason
+      }
+    });
+    return mapped;
   },
 
   /**

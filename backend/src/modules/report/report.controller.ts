@@ -15,9 +15,15 @@ export const getActiveReportTemplateForPatient = async (req: Request, res: Respo
     const tenantConfig = await tenantService.resolveTenantConfiguration(tenantId);
     const templateType: ReportTemplateType = tenantConfig.reportTemplate;
 
-    const patientGender = (req.query.patientGender as PatientGender | undefined) ?? "MALE";
+    const patientGender = req.query.patientGender as PatientGender | undefined;
     const patientAgeYearsRaw = req.query.patientAgeYears as unknown;
-    const patientAgeYears = patientAgeYearsRaw == null ? 30 : Number(patientAgeYearsRaw);
+    if (!patientGender) {
+      throw new AppError("patientGender is required", HTTP_STATUS.BAD_REQUEST, "GENDER_REQUIRED");
+    }
+    if (patientAgeYearsRaw == null || patientAgeYearsRaw === "") {
+      throw new AppError("patientAgeYears is required", HTTP_STATUS.BAD_REQUEST, "AGE_REQUIRED");
+    }
+    const patientAgeYears = Number(patientAgeYearsRaw);
     if (!Number.isFinite(patientAgeYears) || patientAgeYears < 0 || patientAgeYears > 120) {
       throw new AppError("patientAgeYears must be between 0 and 120", HTTP_STATUS.BAD_REQUEST, "INVALID_AGE");
     }

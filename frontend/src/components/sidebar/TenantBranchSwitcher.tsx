@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { httpClient } from "../../services/http";
-import { LAB_BRANCHES, useTenant } from "../../modules/tenant/tenant.context";
+import { CHANNEL_VIEWS, ChannelViewId, useTenant } from "../../modules/tenant/tenant.context";
 import { useAuth } from "../../modules/auth/auth.context";
 import { normalizeRole } from "../../modules/auth/permissions";
 import { cn } from "../../lib/utils";
@@ -19,7 +19,7 @@ import { cn } from "../../lib/utils";
 type TenantOption = { id: string; label: string };
 
 export const TenantBranchSwitcher = (): JSX.Element => {
-  const { tenantId, config, setTenantId, activeBranch, activeBranchLabel, setActiveBranch } = useTenant();
+  const { tenantId, config, setTenantId, activeChannel, activeChannelLabel, setActiveChannel } = useTenant();
   const { user } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
@@ -54,8 +54,8 @@ export const TenantBranchSwitcher = (): JSX.Element => {
     return () => document.removeEventListener("mousedown", onDoc);
   }, []);
 
-  const handleBranchSelect = (branchId: string): void => {
-    setActiveBranch(branchId);
+  const handleChannelSelect = (channel: ChannelViewId): void => {
+    setActiveChannel(channel);
     setOpen(false);
   };
 
@@ -122,7 +122,7 @@ export const TenantBranchSwitcher = (): JSX.Element => {
               </p>
               <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-slate-500 dark:text-slate-400">
                 <GitBranch size={11} aria-hidden />
-                {activeBranchLabel}
+                {activeChannelLabel}
                 <ChevronDown size={12} className={cn("ml-auto shrink-0 transition-transform", open && "rotate-180")} />
               </p>
             </div>
@@ -220,26 +220,26 @@ export const TenantBranchSwitcher = (): JSX.Element => {
             <div>
               <div className="border-b border-slate-100 bg-slate-50/70 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/40">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Collection Branch / Center
+                  Dashboard view: collection channel
                 </p>
               </div>
 
               <ul className="max-h-48 overflow-y-auto py-1">
-                {LAB_BRANCHES.map((branch) => (
+                {CHANNEL_VIEWS.map((branch) => (
                   <li key={branch.id}>
                     <button
                       type="button"
                       className={cn(
                         "flex w-full items-start gap-2 px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800 transition-colors",
-                        activeBranch === branch.id && "bg-cyan-50 font-medium text-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-300"
+                        activeChannel === branch.id && "bg-cyan-50 font-medium text-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-300"
                       )}
-                      onClick={() => handleBranchSelect(branch.id)}
+                      onClick={() => handleChannelSelect(branch.id)}
                     >
                       <MapPin size={13} className="shrink-0 mt-0.5 opacity-60" />
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
                           <span className="font-medium">{branch.label}</span>
-                          {activeBranch === branch.id && (
+                          {activeChannel === branch.id && (
                             <span className="rounded-full bg-cyan-600/10 px-1.5 text-[9px] font-bold text-cyan-600 dark:text-cyan-400">
                               ACTIVE
                             </span>

@@ -1,11 +1,15 @@
 import { z } from "zod";
 import { REGISTER_ROLES } from "./permissions";
 
+/** Mirrored by frontend `modules/auth/passwordPolicy.ts`. Change both together. */
+export const PASSWORD_MIN_LENGTH = 12;
+export const PASSWORD_MAX_LENGTH = 72;
+
 /** Shared password policy for any account creation (register, seed, onboarding, admin add-user). */
 export const passwordCreateSchema = z
-  .string()
-  .min(12, "Password must be at least 12 characters")
-  .max(72, "Password must be at most 72 characters (bcrypt limit)");
+  .string({ error: "Password is required" })
+  .min(PASSWORD_MIN_LENGTH, `Password must be at least ${PASSWORD_MIN_LENGTH} characters`)
+  .max(PASSWORD_MAX_LENGTH, `Password must be at most ${PASSWORD_MAX_LENGTH} characters (bcrypt limit)`);
 
 export const registerSchema = z.object({
   body: z.object({
@@ -21,6 +25,13 @@ export const loginSchema = z.object({
   body: z.object({
     email: z.string().trim().email(),
     password: z.string().min(1).max(72)
+  })
+});
+
+export const changePasswordSchema = z.object({
+  body: z.object({
+    currentPassword: z.string().min(1).max(72),
+    newPassword: passwordCreateSchema
   })
 });
 

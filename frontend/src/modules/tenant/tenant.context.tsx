@@ -18,30 +18,41 @@ import {
   resolveSubdomain
 } from "./tenant.types";
 
-export type LabBranch = {
-  id: string;
-  label: string;
-  type: "ALL" | "WALK_IN" | "HOME_COLLECTION" | "B2B_FRANCHISEE";
-  description: string;
-};
+/**
+ * Dashboard view filter by order collection channel. This is not a branch: the product has no
+ * branch entity, so it must never decide how an order is booked.
+ */
+export type ChannelViewId = "all" | "WALK_IN" | "HOME_COLLECTION" | "B2B_FRANCHISEE";
+export type ChannelView = { id: ChannelViewId; label: string; description: string };
 
-export const LAB_BRANCHES: LabBranch[] = [
-  { id: "all", label: "All Branches", type: "ALL", description: "Consolidated lab operations" },
-  { id: "main", label: "Main Central Lab", type: "WALK_IN", description: "Reference lab & walk-in counter" },
-  { id: "satellite", label: "Satellite Lab", type: "HOME_COLLECTION", description: "Phlebotomy & home collection" },
-  { id: "b2b-hub", label: "B2B Collection Hub", type: "B2B_FRANCHISEE", description: "Franchisees & hospital partners" }
+export const CHANNEL_VIEWS: ChannelView[] = [
+  { id: "all", label: "All channels", description: "Every order in this lab" },
+  { id: "WALK_IN", label: "Walk-in", description: "Orders booked at the counter" },
+  { id: "HOME_COLLECTION", label: "Home collection", description: "Orders collected at the patient's home" },
+  { id: "B2B_FRANCHISEE", label: "B2B partners", description: "Orders from franchisees and partners" }
 ];
 
-export const BRANCH_STORAGE_KEY = "diaglab_active_branch";
+const channelStorageKey = (tenantId: string | null, userId: string | null | undefined): string | null =>
+  tenantId && userId ? `lis_channel_view:${tenantId}:${userId}` : null;
+
+const readChannel = (key: string | null): ChannelViewId => {
+  if (!key) return "all";
+  try {
+    const stored = localStorage.getItem(key);
+    return CHANNEL_VIEWS.some((c) => c.id === stored) ? (stored as ChannelViewId) : "all";
+  } catch {
+    return "all";
+  }
+};
 
 type TenantContextValue = {
   tenantId: string | null;
   config: TenantConfig | null;
   saas: TenantSaas | null;
   branding: TenantBranding;
-  activeBranch: string;
-  activeBranchLabel: string;
-  setActiveBranch: (branchId: string) => void;
+  activeChannel: ChannelViewId;
+  activeChannelLabel: string;
+  setActiveChannel: (channel: ChannelViewId) => void;
   hasFeature: (key: FeatureKey) => boolean;
   hasModule: (module: string) => boolean;
   setTenantId: (tenantId: string) => void;
@@ -55,27 +66,30 @@ type Props = { children: React.ReactNode };
 export const TenantProvider = ({ children }: Props): JSX.Element => {
   const { isAuthenticated, user } = useAuth();
   const [tenantId, setTenantIdState] = useState<string | null>(tenantService.getTenantId());
-  const [activeBranch, setActiveBranchState] = useState<string>(() => {
-    try {
-      return localStorage.getItem(BRANCH_STORAGE_KEY) ?? "all";
-    } catch {
-      return "all";
-    }
-  });
+  const channelKey = channelStorageKey(tenantId, user?.userId);
+  const [activeChannel, setActiveChannelState] = useState<ChannelViewId>(() => readChannel(channelKey));
 
-  const setActiveBranch = useCallback((branchId: string) => {
-    setActiveBranchState(branchId);
-    try {
-      localStorage.setItem(BRANCH_STORAGE_KEY, branchId);
-      window.dispatchEvent(new CustomEvent("diaglab:branch_changed", { detail: { branchId } }));
-    } catch {
-      /* ignore */
-    }
-  }, []);
+  useEffect(() => {
+    setActiveChannelState(readChannel(channelKey));
+  }, [channelKey]);
 
-  const activeBranchLabel = useMemo(() => {
-    return LAB_BRANCHES.find((b) => b.id === activeBranch)?.label ?? "All Branches";
-  }, [activeBranch]);
+  const setActiveChannel = useCallback(
+    (channel: ChannelViewId) => {
+      setActiveChannelState(channel);
+      if (!channelKey) return;
+      try {
+        localStorage.setItem(channelKey, channel);
+      } catch {
+        /* ignore */
+      }
+    },
+    [channelKey]
+  );
+
+  const activeChannelLabel = useMemo(
+    () => CHANNEL_VIEWS.find((c) => c.id === activeChannel)?.label ?? "All channels",
+    [activeChannel]
+  );
 
   // Lab users belong to exactly one tenant; undo any stale switch so headers match their token.
   useEffect(() => {
@@ -95,7 +109,7 @@ export const TenantProvider = ({ children }: Props): JSX.Element => {
     if (!sub) return;
     try {
       const { data } = await axios.get<PublicTenantBranding>(`${env.apiUrl}/saas-admin/branding/${sub}`);
-      setPublicBranding(data.branding);
+      setPublicBranding({ ...defaultBranding(), ...data.branding });
       if (data.tenantId && !tenantService.getTenantId()) {
         tenantService.setTenantId(data.tenantId);
         setTenantIdState(data.tenantId);
@@ -163,9 +177,9 @@ export const TenantProvider = ({ children }: Props): JSX.Element => {
       config,
       saas,
       branding,
-      activeBranch,
-      activeBranchLabel,
-      setActiveBranch,
+      activeChannel,
+      activeChannelLabel,
+      setActiveChannel,
       hasFeature,
       hasModule,
       setTenantId(nextTenantId: string) {
@@ -174,7 +188,7 @@ export const TenantProvider = ({ children }: Props): JSX.Element => {
       },
       refreshConfig
     }),
-    [tenantId, config, saas, branding, activeBranch, activeBranchLabel, setActiveBranch, hasFeature, hasModule, refreshConfig]
+    [tenantId, config, saas, branding, activeChannel, activeChannelLabel, setActiveChannel, hasFeature, hasModule, refreshConfig]
   );
 
   return <TenantContext.Provider value={value}>{children}</TenantContext.Provider>;

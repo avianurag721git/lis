@@ -56,7 +56,7 @@ export const BYODKioskPortal = (): JSX.Element => {
       setToken(result.token);
       setOrderNumber(result.order.orderNumber);
       setAmountMinor(result.order.netAmountMinor);
-      setUpiUri(result.upiUri);
+      setUpiUri(result.upiUri ?? "");
       setStep("pay");
     } catch {
       setError("Booking failed. Please try again.");
@@ -156,7 +156,21 @@ export const BYODKioskPortal = (): JSX.Element => {
           </form>
         ) : null}
 
-        {step === "pay" && token ? (
+        {step === "pay" && token && !upiUri ? (
+          <div className="space-y-4 text-center">
+            <p className="text-lg font-semibold">Please pay {money(amountMinor)} at the reception desk.</p>
+            <p className="text-white/70 text-sm">Your order {orderNumber} is booked. Show your token at the desk.</p>
+            <button
+              type="button"
+              onClick={() => setStep("done")}
+              className="w-full rounded-xl bg-emerald-500 text-slate-950 font-bold py-4"
+            >
+              Get my token
+            </button>
+          </div>
+        ) : null}
+
+        {step === "pay" && token && upiUri ? (
           <div className="space-y-4 text-center">
             <p className="text-white/70">Pay {money(amountMinor)} via PhonePe / Google Pay / Paytm</p>
             <div className="rounded-2xl bg-white p-6 text-slate-900">
@@ -197,7 +211,9 @@ export const BYODKioskPortal = (): JSX.Element => {
             <p className="text-white/70">Show this token at the sample collection desk</p>
             {token.paymentStatus !== "PAID" ? (
               <p className="text-sm text-amber-200">
-                Your UPI payment will be verified at the desk before sample collection.
+                {upiUri
+                  ? "Your UPI payment will be verified at the desk before sample collection."
+                  : `Please pay ${money(amountMinor)} at the desk before sample collection.`}
               </p>
             ) : null}
             <p className="text-sm text-white/50">Order {orderNumber}</p>

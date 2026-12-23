@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
 import { Beaker, Calculator, Plus, Save, Trash2, Wand2 } from "lucide-react";
 import {
   catalogApi,
@@ -97,12 +98,17 @@ export const TestParameterStudio = (): JSX.Element => {
   const [formulaPreviewValues, setFormulaPreviewValues] = useState("");
   const [formulaPreviewResult, setFormulaPreviewResult] = useState<string>("");
 
+  const [searchParams] = useSearchParams();
+  const linkedDepartmentId = searchParams.get("departmentId") ?? "";
+  const linkedTestId = searchParams.get("testId") ?? "";
+
   useEffect(() => {
     void catalogApi.listDepartments().then((deps) => {
       setDepartments(deps);
-      setDepartmentId(deps[0]?.id ?? "");
+      const linked = deps.find((d) => d.id === linkedDepartmentId);
+      setDepartmentId(linked?.id ?? deps[0]?.id ?? "");
     });
-  }, []);
+  }, [linkedDepartmentId]);
 
   const { data: tests = [] } = useQuery({
     queryKey: ["studio-tests", departmentId],
@@ -111,8 +117,9 @@ export const TestParameterStudio = (): JSX.Element => {
   });
 
   useEffect(() => {
-    setTestId(tests[0]?.id ?? "");
-  }, [tests]);
+    const linked = tests.find((t) => t.id === linkedTestId);
+    setTestId(linked?.id ?? tests[0]?.id ?? "");
+  }, [tests, linkedTestId]);
 
   const { data: studio, isLoading } = useQuery({
     queryKey: ["test-studio", testId],

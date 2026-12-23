@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { useTenant } from "../modules/tenant/tenant.context";
 import { tenantConfigApi } from "../modules/tenant/tenantConfig.api";
-import { ReportLayoutEditor } from "../modules/tenant/ReportLayoutEditor";
+import { Link } from "react-router-dom";
 import { ReportLivePreview } from "../modules/tenant/ReportLivePreview";
 import {
   defaultBranding,
@@ -99,8 +99,12 @@ export const TenantSettingsPage = (): JSX.Element => {
     reportLayout
   };
 
+  // The form must only ever save values loaded from the server; saving defaults would wipe stored settings.
+  const configLoaded = Boolean(config);
+
   const onSave = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
+    if (!configLoaded) return;
     setBusy(true);
     setMessage("");
     setError("");
@@ -122,8 +126,9 @@ export const TenantSettingsPage = (): JSX.Element => {
       });
       await refreshConfig();
       setMessage("Tenant configuration & pathology report layout saved successfully!");
-    } catch {
-      setError("Could not save configuration. You need Manager / Tenant Admin access.");
+    } catch (err) {
+      const apiMessage = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setError(apiMessage ?? "Could not save configuration. You need Manager / Tenant Admin access.");
     } finally {
       setBusy(false);
     }
@@ -147,7 +152,8 @@ export const TenantSettingsPage = (): JSX.Element => {
           <button
             type="button"
             onClick={(e) => void onSave(e)}
-            disabled={busy}
+            disabled={busy || !configLoaded}
+            title={configLoaded ? undefined : "Loading saved settings…"}
             className="flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs shadow-lg shadow-sky-500/20 transition disabled:opacity-50"
           >
             <Save className="w-4 h-4" />
@@ -157,6 +163,11 @@ export const TenantSettingsPage = (): JSX.Element => {
       </div>
 
       {/* Status Messages */}
+      {!configLoaded && (
+        <div className="p-3.5 rounded-xl border border-slate-600 bg-slate-900/40 text-slate-300 text-xs" role="status">
+          Loading your saved settings… Saving is enabled once they have loaded.
+        </div>
+      )}
       {error && (
         <div className="p-3.5 rounded-xl border border-rose-500/40 bg-rose-950/30 text-rose-300 text-xs font-medium">
           {error}
@@ -182,23 +193,23 @@ export const TenantSettingsPage = (): JSX.Element => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="text-xs font-medium text-slate-300 block mb-1">
+                  <label className="text-xs font-medium text-slate-300 block mb-1" htmlFor="tenant-setting-1">
                     Facility / Hospital Name *
                   </label>
-                  <input
+                  <input id="tenant-setting-1"
                     value={brandingName}
                     onChange={(e) => setBrandingName(e.target.value)}
                     required
-                    placeholder="e.g. Apollo Pathology Labs / Drlogy Lab"
+                    placeholder="Your laboratory's registered name"
                     className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="text-xs font-medium text-slate-300 block mb-1">
+                  <label className="text-xs font-medium text-slate-300 block mb-1" htmlFor="tenant-setting-2">
                     Lab Motto / Subtitle Tagline
                   </label>
-                  <input
+                  <input id="tenant-setting-2"
                     value={tagline}
                     onChange={(e) => setTagline(e.target.value)}
                     placeholder="e.g. Accurate | Caring | Instant"
@@ -207,10 +218,10 @@ export const TenantSettingsPage = (): JSX.Element => {
                 </div>
 
                 <div>
-                  <label className="text-xs font-medium text-slate-300 block mb-1">
+                  <label className="text-xs font-medium text-slate-300 block mb-1" htmlFor="tenant-setting-3">
                     Primary Lab Logo URL
                   </label>
-                  <input
+                  <input id="tenant-setting-3"
                     value={logoUrl}
                     onChange={(e) => setLogoUrl(e.target.value)}
                     placeholder="https://… (PNG or JPG)"
@@ -219,10 +230,10 @@ export const TenantSettingsPage = (): JSX.Element => {
                 </div>
 
                 <div>
-                  <label className="text-xs font-medium text-slate-300 block mb-1">
+                  <label className="text-xs font-medium text-slate-300 block mb-1" htmlFor="tenant-setting-4">
                     Secondary Hospital / Partner Logo URL
                   </label>
-                  <input
+                  <input id="tenant-setting-4"
                     value={secondaryLogoUrl}
                     onChange={(e) => setSecondaryLogoUrl(e.target.value)}
                     placeholder="https://… (e.g. Corporate partner logo)"
@@ -231,10 +242,10 @@ export const TenantSettingsPage = (): JSX.Element => {
                 </div>
 
                 <div>
-                  <label className="text-xs font-medium text-slate-300 block mb-1">
+                  <label className="text-xs font-medium text-slate-300 block mb-1" htmlFor="tenant-setting-5">
                     Medical Director Designation
                   </label>
-                  <input
+                  <input id="tenant-setting-5"
                     value={medicalDirector}
                     onChange={(e) => setMedicalDirector(e.target.value)}
                     placeholder="MEDICAL DIRECTOR, LABORATORY"
@@ -243,22 +254,25 @@ export const TenantSettingsPage = (): JSX.Element => {
                 </div>
 
                 <div>
-                  <label className="text-xs font-medium text-slate-300 block mb-1">
+                  <label className="text-xs font-medium text-slate-300 block mb-1" htmlFor="tenant-setting-6">
                     NABL Registration Number
                   </label>
-                  <input
+                  <input id="tenant-setting-6"
                     value={nablRegNo}
                     onChange={(e) => setNablRegNo(e.target.value)}
-                    placeholder="e.g. MC-2849"
+                    placeholder="Leave blank unless NABL accredited"
                     className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
                   />
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Reports show the NABL mark only when this is filled in.
+                  </p>
                 </div>
 
                 <div className="sm:col-span-2">
-                  <label className="text-xs font-medium text-slate-300 block mb-1">
+                  <label className="text-xs font-medium text-slate-300 block mb-1" htmlFor="tenant-setting-7">
                     Physical Facility Address
                   </label>
-                  <input
+                  <input id="tenant-setting-7"
                     value={labAddress}
                     onChange={(e) => setLabAddress(e.target.value)}
                     placeholder="100 Main Street, Suite 400, Mumbai / New York"
@@ -267,8 +281,8 @@ export const TenantSettingsPage = (): JSX.Element => {
                 </div>
 
                 <div>
-                  <label className="text-xs font-medium text-slate-300 block mb-1">Phone / Helpline</label>
-                  <input
+                  <label className="text-xs font-medium text-slate-300 block mb-1" htmlFor="tenant-setting-8">Phone / Helpline</label>
+                  <input id="tenant-setting-8"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="+91-0123456789"
@@ -277,8 +291,8 @@ export const TenantSettingsPage = (): JSX.Element => {
                 </div>
 
                 <div>
-                  <label className="text-xs font-medium text-slate-300 block mb-1">Official Reporting Email</label>
-                  <input
+                  <label className="text-xs font-medium text-slate-300 block mb-1" htmlFor="tenant-setting-9">Official Reporting Email</label>
+                  <input id="tenant-setting-9"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="reports@lab.com"
@@ -287,21 +301,21 @@ export const TenantSettingsPage = (): JSX.Element => {
                 </div>
 
                 <div>
-                  <label className="text-xs font-medium text-slate-300 block mb-1">Web Portal URL</label>
-                  <input
+                  <label className="text-xs font-medium text-slate-300 block mb-1" htmlFor="tenant-setting-10">Web Portal URL</label>
+                  <input id="tenant-setting-10"
                     value={website}
                     onChange={(e) => setWebsite(e.target.value)}
-                    placeholder="www.diaglab.cloud"
+                    placeholder="www.yourlab.example"
                     className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 font-mono"
                   />
                 </div>
 
                 <div>
-                  <label className="text-xs font-medium text-slate-300 block mb-1">Lab Code / Processed At</label>
-                  <input
+                  <label className="text-xs font-medium text-slate-300 block mb-1" htmlFor="tenant-setting-11">Lab Code / Processed At</label>
+                  <input id="tenant-setting-11"
                     value={processedAtLabel}
                     onChange={(e) => setProcessedAtLabel(e.target.value)}
-                    placeholder="LC-9901 (Main Central Processing Hub)"
+                    placeholder="e.g. lab code or processing site name"
                     className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100"
                   />
                 </div>
@@ -309,9 +323,9 @@ export const TenantSettingsPage = (): JSX.Element => {
                 {/* Primary & Secondary Color Pickers */}
                 <div className="flex items-center gap-4">
                   <div>
-                    <label className="text-xs font-medium text-slate-300 block mb-1">Primary Color</label>
+                    <label className="text-xs font-medium text-slate-300 block mb-1" htmlFor="tenant-setting-12">Primary Color</label>
                     <div className="flex items-center gap-2">
-                      <input
+                      <input id="tenant-setting-12"
                         type="color"
                         value={primaryColor}
                         onChange={(e) => setPrimaryColor(e.target.value)}
@@ -322,9 +336,9 @@ export const TenantSettingsPage = (): JSX.Element => {
                   </div>
 
                   <div>
-                    <label className="text-xs font-medium text-slate-300 block mb-1">Secondary Color</label>
+                    <label className="text-xs font-medium text-slate-300 block mb-1" htmlFor="tenant-setting-13">Secondary Color</label>
                     <div className="flex items-center gap-2">
-                      <input
+                      <input id="tenant-setting-13"
                         type="color"
                         value={secondaryColor}
                         onChange={(e) => setSecondaryColor(e.target.value)}
@@ -335,31 +349,19 @@ export const TenantSettingsPage = (): JSX.Element => {
                   </div>
                 </div>
 
-                <div>
-                  <label className="text-xs font-medium text-slate-300 block mb-1">PDF Engine Mode</label>
-                  <select
-                    value={reportTemplate}
-                    onChange={(e) => setReportTemplate(e.target.value as "STANDARD" | "DETAILED")}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200"
-                  >
-                    <option value="STANDARD">Standard (Core Clinical Results)</option>
-                    <option value="DETAILED">Detailed (Notes, Signatures &amp; Comments)</option>
-                  </select>
-                </div>
-
                 <div className="sm:col-span-2">
-                  <label className="text-xs font-medium text-slate-300 block mb-1">Accreditation Line</label>
-                  <input
+                  <label className="text-xs font-medium text-slate-300 block mb-1" htmlFor="tenant-setting-15">Accreditation Line</label>
+                  <input id="tenant-setting-15"
                     value={accreditationLine}
                     onChange={(e) => setAccreditationLine(e.target.value)}
-                    placeholder="ISO 15189:2022 Certified &amp; NABL Accredited"
+                    placeholder="Only state accreditations your lab currently holds"
                     className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100"
                   />
                 </div>
 
                 <div className="sm:col-span-2">
-                  <label className="text-xs font-medium text-slate-300 block mb-1">Report Legal Disclaimer</label>
-                  <textarea
+                  <label className="text-xs font-medium text-slate-300 block mb-1" htmlFor="tenant-setting-16">Report Legal Disclaimer</label>
+                  <textarea id="tenant-setting-16"
                     value={reportDisclaimer}
                     onChange={(e) => setReportDisclaimer(e.target.value)}
                     rows={2}
@@ -371,10 +373,17 @@ export const TenantSettingsPage = (): JSX.Element => {
 
             {/* Pathology Report Layout Designer */}
             <div className="p-5 rounded-2xl border border-slate-700/60 bg-slate-800/40 shadow-xl backdrop-blur-md">
-              <h2 className="text-sm font-bold text-slate-200 mb-4 flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-sky-400" /> Interactive Report Designer
+              <h2 className="text-sm font-bold text-slate-200 mb-2 flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-sky-400" /> Report layout
               </h2>
-              <ReportLayoutEditor value={reportLayout} onChange={setReportLayout} />
+              <p className="text-xs text-slate-300">
+                Report layout and style are managed as versioned{" "}
+                <Link to="/settings/report-templates" className="text-sky-300 underline">
+                  report templates
+                </Link>
+                . The branding above (logo, colours, contact details, disclaimer) applies to every template. Until a template
+                is activated, reports keep using the layout shown in the preview.
+              </p>
             </div>
 
             {/* Finance & GST Defaults Card */}
@@ -384,8 +393,8 @@ export const TenantSettingsPage = (): JSX.Element => {
               </h2>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label className="text-xs font-medium text-slate-300 block mb-1">Default GST %</label>
-                  <input
+                  <label className="text-xs font-medium text-slate-300 block mb-1" htmlFor="tenant-setting-17">Default GST %</label>
+                  <input id="tenant-setting-17"
                     type="number"
                     min={0}
                     max={40}
@@ -398,18 +407,19 @@ export const TenantSettingsPage = (): JSX.Element => {
                 </div>
 
                 <div>
-                  <label className="text-xs font-medium text-slate-300 block mb-1">Lab GSTIN</label>
-                  <input
+                  <label className="text-xs font-medium text-slate-300 block mb-1" htmlFor="tenant-setting-18">Lab GSTIN</label>
+                  <input id="tenant-setting-18"
                     value={labGstin}
                     onChange={(e) => setLabGstin(e.target.value)}
-                    placeholder="27AABCT1332L000"
+                    placeholder="15-character GSTIN (leave blank if not registered)"
+                    maxLength={15}
                     className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 font-mono"
                   />
                 </div>
 
                 <div>
-                  <label className="text-xs font-medium text-slate-300 block mb-1">Currency Code</label>
-                  <input
+                  <label className="text-xs font-medium text-slate-300 block mb-1" htmlFor="tenant-setting-19">Currency Code</label>
+                  <input id="tenant-setting-19"
                     value={currencyCode}
                     onChange={(e) => setCurrencyCode(e.target.value)}
                     maxLength={3}
@@ -418,8 +428,8 @@ export const TenantSettingsPage = (): JSX.Element => {
                 </div>
 
                 <div>
-                  <label className="text-xs font-medium text-slate-300 block mb-1">Invoice Prefix</label>
-                  <input
+                  <label className="text-xs font-medium text-slate-300 block mb-1" htmlFor="tenant-setting-20">Invoice Prefix</label>
+                  <input id="tenant-setting-20"
                     value={invoicePrefix}
                     onChange={(e) => setInvoicePrefix(e.target.value)}
                     maxLength={16}
@@ -428,8 +438,8 @@ export const TenantSettingsPage = (): JSX.Element => {
                 </div>
 
                 <div className="sm:col-span-2">
-                  <label className="text-xs font-medium text-slate-300 block mb-1">Place of Supply (State / UT)</label>
-                  <input
+                  <label className="text-xs font-medium text-slate-300 block mb-1" htmlFor="tenant-setting-21">Place of Supply (State / UT)</label>
+                  <input id="tenant-setting-21"
                     value={placeOfSupply}
                     onChange={(e) => setPlaceOfSupply(e.target.value)}
                     placeholder="e.g. Maharashtra (27)"
@@ -442,7 +452,7 @@ export const TenantSettingsPage = (): JSX.Element => {
             <div className="flex items-center gap-3 pt-2">
               <button
                 type="submit"
-                disabled={busy}
+                disabled={busy || !configLoaded}
                 className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs shadow-lg shadow-sky-500/20 transition disabled:opacity-50"
               >
                 <Save className="w-4 h-4" />
@@ -474,7 +484,7 @@ export const TenantSettingsPage = (): JSX.Element => {
         <div className="xl:col-span-5 xl:sticky xl:top-4 xl:h-[calc(100vh-2.5rem)] flex flex-col space-y-3">
           <ReportLivePreview
             branding={activeBrandingState}
-            labName={brandingName.trim() || "DiagLab Diagnostics"}
+            labName={brandingName.trim() || "Your laboratory"}
             layout={reportLayout}
           />
         </div>

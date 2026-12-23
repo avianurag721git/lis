@@ -28,6 +28,18 @@ const FALLBACK_DEPARTMENTS = [
   "Microbiology"
 ];
 
+const draftsFromEntries = (entries: LabResultEntry[]): Record<string, string> => {
+  const next: Record<string, string> = {};
+  for (const e of entries) {
+    if (e.inputType === "TEXT" || e.inputType === "DROPDOWN") {
+      next[e.parameterId] = e.valueText ?? "";
+    } else {
+      next[e.parameterId] = e.value == null ? "" : String(e.value);
+    }
+  }
+  return next;
+};
+
 const computeLiveFlag = (
   e: GridRow
 ): { isAbnormal: boolean; isCritical: boolean; flag: "H" | "L" | "CRITICAL" | null } => {
@@ -113,17 +125,11 @@ export const ResultEntryGrid = (): JSX.Element => {
 
   useEffect(() => {
     if (!selected) return;
-    const next: Record<string, string> = {};
     const nextAcks: Record<string, string> = {};
     for (const e of selected.entries) {
-      if (e.inputType === "TEXT" || e.inputType === "DROPDOWN") {
-        next[e.parameterId] = e.valueText ?? "";
-      } else {
-        next[e.parameterId] = e.value == null ? "" : String(e.value);
-      }
       if (e.criticalAckNote) nextAcks[e.parameterId] = e.criticalAckNote;
     }
-    setDrafts(next);
+    setDrafts(draftsFromEntries(selected.entries));
     setAcks(nextAcks);
     setVoiceDrafts({});
     setNote(selected.technicianNote ?? "");
@@ -369,6 +375,9 @@ export const ResultEntryGrid = (): JSX.Element => {
   const saveMutation = useMutation({
     mutationFn: async () => labResultsApi.saveDraft(buildPayload()),
     onSuccess: async (result) => {
+      // Calculated fields are read-only. The grid keeps local drafts, so the
+      // server-computed values must be written back or the technician sees blanks.
+      setDrafts(draftsFromEntries(result.entries));
       setMsg("Draft saved (formulas / delta / critical evaluated).");
       if (result.entries.some((e) => e.isCritical && !acks[e.parameterId])) {
         const first = result.entries.find((e) => e.isCritical);
@@ -460,7 +469,7 @@ export const ResultEntryGrid = (): JSX.Element => {
       {selected ? (
         <div className="card">
           <h2 className="card-title">
-            {selected.patientName} ({selected.patientUhid}) · {selected.patientAgeYears ?? "—"}Y / {selected.patientGender ?? "—"}
+            {selected.patientName} ({selected.patientUhid}) · {selected.patientAgeCompact ?? (selected.patientAgeYears != null ? `${selected.patientAgeYears}Y` : "—")} / {selected.patientGender ?? "—"}
           </h2>
           <p className="text-muted" style={{ marginTop: 0 }}>
             {selected.departmentName} · {selected.testName} · {selected.orderNumber}

@@ -58,8 +58,9 @@ const chooseBestRule = (
     normalMax: number | null;
   }>,
   patientGender: string,
-  patientAgeYears: number
+  patientAgeYears: number | null
 ): { normalMin: number | null; normalMax: number | null } | null => {
+  if (patientAgeYears == null || !Number.isFinite(patientAgeYears)) return null;
   const matching = rules.filter((r) => {
     const genderOk = r.gender === "ALL" || r.gender === patientGender;
     if (!genderOk) return false;
@@ -91,7 +92,8 @@ export const patientsLongitudinalService = {
     }
 
     const patientGender = patient.gender ?? "OTHER";
-    const patientAge = patient.ageDays != null ? patient.ageDays / 365.25 : (patient.ageYears ?? 30);
+    // Half-day offset: see `yearsFromAgeDays` (41 y is stored as 14975 d, which is 40.9993 y).
+    const patientAge = patient.ageDays != null ? (patient.ageDays + 0.5) / 365.25 : (patient.ageYears ?? null);
 
     const rows = await db.query(
       `SELECT
@@ -111,9 +113,9 @@ export const patientsLongitudinalService = {
          COALESCE(lr.verified_at, lr.approved_at, e.updated_at, lr.updated_at) AS result_date
        FROM lab_result_entries e
        JOIN lab_results lr ON lr.id = e.lab_result_id AND lr.tenant_id = e.tenant_id
-       JOIN parameters p ON p.id = e.parameter_id
+       JOIN parameters p ON p.id = e.parameter_id AND p.tenant_id = e.tenant_id
        JOIN order_bookings o ON o.id = lr.order_id AND o.tenant_id = lr.tenant_id
-       JOIN tests t ON t.id = lr.test_id
+       JOIN tests t ON t.id = lr.test_id AND t.tenant_id = lr.tenant_id
        WHERE e.tenant_id = $1
          AND lr.patient_id = $2
          AND lr.status = ANY($3::text[])

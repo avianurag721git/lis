@@ -30,6 +30,9 @@ import { TestStudioPage } from "../pages/TestStudioPage";
 import { SaasAdminPage } from "../pages/SaasAdminPage";
 import { SignupPage } from "../pages/SignupPage";
 import { MachineInterfacingPage } from "../pages/MachineInterfacingPage";
+import { SetupPage } from "../pages/SetupPage";
+import { StaffManagementPage } from "../pages/StaffManagementPage";
+import { ReportTemplatesPage } from "../pages/ReportTemplatesPage";
 
 export const AppRoutes = (props: { onOpenCommand?: () => void }): JSX.Element => {
   const { onOpenCommand } = props;
@@ -64,11 +67,14 @@ export const AppRoutes = (props: { onOpenCommand?: () => void }): JSX.Element =>
             <Route path="/analytics/referrals" element={<ReferralAnalyticsPage />} />
           </Route>
           <Route element={<PermissionRoute requiredPermission="SETTINGS_MANAGE" />}>
+            <Route path="/setup" element={<SetupPage />} />
             <Route path="/audit-logs" element={<AuditLogsPage />} />
             <Route path="/settings/catalog" element={<CatalogPage />} />
             <Route path="/settings/test-studio" element={<TestStudioPage />} />
             <Route path="/settings/tenant" element={<TenantSettingsPage />} />
             <Route path="/settings/permissions" element={<RolePermissionsPage />} />
+            <Route path="/settings/staff" element={<StaffManagementPage />} />
+            <Route path="/settings/report-templates" element={<ReportTemplatesPage />} />
             <Route path="/operations" element={<OperationsPage />} />
           </Route>
           <Route element={<PermissionRoute requiredPermission="BILLING_CREATE" />}>

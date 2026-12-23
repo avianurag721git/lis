@@ -41,6 +41,7 @@ export type PathologistQueueItem = {
   patientPhone: string | null;
   patientGender: "MALE" | "FEMALE" | "OTHER" | null;
   patientAgeYears: number | null;
+  patientAgeCompact?: string | null;
   testId: string;
   testName: string;
   departmentId: string;

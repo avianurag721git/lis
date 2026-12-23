@@ -9,8 +9,8 @@ import { validate } from "../../common/middleware/validate.middleware";
 import { AppError } from "../../common/errors/AppError";
 import { HTTP_STATUS } from "../../common/constants/httpStatus";
 import { hasPermission, normalizeRole } from "./permissions";
-import { login, logout, me, refresh, register } from "./auth.controller";
-import { loginSchema, refreshSchema, registerSchema } from "./auth.validation";
+import { changePassword, login, logout, me, refresh, register } from "./auth.controller";
+import { changePasswordSchema, loginSchema, refreshSchema, registerSchema } from "./auth.validation";
 
 const authRouter = Router();
 
@@ -59,5 +59,13 @@ authRouter.post("/login", authCredentialRateLimiter, requireTenant, validate(log
 authRouter.post("/refresh", authSessionRateLimiter, validate(refreshSchema), refresh);
 authRouter.get("/me", authenticate, requireTenant, me);
 authRouter.post("/logout", authSessionRateLimiter, authenticate, requireTenant, logout);
+authRouter.post(
+  "/change-password",
+  authCredentialRateLimiter,
+  authenticate,
+  requireTenant,
+  validate(changePasswordSchema),
+  changePassword
+);
 
 export { authRouter };

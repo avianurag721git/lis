@@ -1,4 +1,9 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { CatalogTestsManager } from "../features/catalog/CatalogTestsManager";
+import { parseRupeesToMinor } from "../utils/money";
+import { apiErrorMessage } from "../features/b2b/walletTopup";
+import { ONBOARDING_QUERY_KEY } from "../modules/tenant/onboarding.service";
 import {
   catalogApi,
   Department,
@@ -80,15 +85,17 @@ const SectionCard = ({
 /** Inline toast-like message */
 const Toast = ({
   msg,
+  isError,
   onDismiss,
 }: {
   msg: string;
+  isError: boolean;
   onDismiss: () => void;
 }): JSX.Element | null => {
   if (!msg) return null;
-  const isError = msg.toLowerCase().includes("fail");
   return (
     <div
+      role={isError ? "alert" : "status"}
       className={`flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-medium animate-fade-up ${
         isError
           ? "border-medical-rose/30 bg-medical-rose/10 text-medical-rose"
@@ -99,6 +106,7 @@ const Toast = ({
       <button
         type="button"
         onClick={onDismiss}
+        aria-label="Dismiss message"
         className="p-0.5 rounded hover:bg-black/5 dark:hover:bg-white/10"
       >
         <X className="h-3.5 w-3.5" />
@@ -144,27 +152,56 @@ export const CatalogPage = (): JSX.Element => {
 
   const [rules, setRules] = useState<DraftRule[]>([]);
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string>("");
+  const [msg, setMsgText] = useState<string>("");
+  const [msgIsError, setMsgIsError] = useState(false);
+  const setMsg = (text: string): void => {
+    setMsgText(text);
+    setMsgIsError(false);
+  };
+  const failMsg = (err: unknown, fallback: string): void => {
+    setMsgText(apiErrorMessage(err, fallback));
+    setMsgIsError(true);
+  };
+  const qc = useQueryClient();
+  const refreshCatalogViews = (): void => {
+    void qc.invalidateQueries({ queryKey: ["catalog-tests"] });
+    void qc.invalidateQueries({ queryKey: ONBOARDING_QUERY_KEY });
+  };
 
   const [newDepartmentName, setNewDepartmentName] = useState<string>("");
   const [newTestName, setNewTestName] = useState<string>("");
   const [newTestCode, setNewTestCode] = useState<string>("");
+  const [newTestPrice, setNewTestPrice] = useState<string>("");
+  const [newTestSample, setNewTestSample] = useState<string>("BLOOD");
+  const [newTestTube, setNewTestTube] = useState<string>("PURPLE");
+  const [newTestTat, setNewTestTat] = useState<string>("");
   const [newParameterName, setNewParameterName] = useState<string>("");
   const [newParameterUnit, setNewParameterUnit] = useState<string>("");
 
   /* ── data loaders ── */
+  /*
+   * Selections drive writes (assign parameter, save ranges), so a late response must never replace what the
+   * user picked: loaders ignore stale responses and keep the current choice when it is still valid.
+   */
+  const testIdRef = useRef(testId);
+  testIdRef.current = testId;
+
   useEffect(() => {
+    let stale = false;
     const load = async (): Promise<void> => {
       try {
         const deps = await catalogApi.listDepartments();
+        if (stale) return;
         setDepartments(deps);
-        const first = deps.at(0)?.id ?? "";
-        setDepartmentId(first);
+        setDepartmentId((prev) => (deps.some((d) => d.id === prev) ? prev : deps.at(0)?.id ?? ""));
       } catch {
-        setDepartments([]);
+        if (!stale) setDepartments([]);
       }
     };
     void load();
+    return () => {
+      stale = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -172,7 +209,6 @@ export const CatalogPage = (): JSX.Element => {
       try {
         const p = await catalogApi.listAllParameters();
         setAllParameters(p);
-        setAssignParameterId(p.at(0)?.id ?? "");
       } catch {
         setAllParameters([]);
       }
@@ -181,6 +217,7 @@ export const CatalogPage = (): JSX.Element => {
   }, []);
 
   useEffect(() => {
+    let stale = false;
     const load = async (): Promise<void> => {
       if (!departmentId) {
         setTests([]);
@@ -189,17 +226,21 @@ export const CatalogPage = (): JSX.Element => {
       }
       try {
         const t = await catalogApi.listTests(departmentId);
+        if (stale) return;
         setTests(t);
-        const first = t.at(0)?.id ?? "";
-        setTestId(first);
+        setTestId((prev) => (t.some((x) => x.id === prev) ? prev : t.at(0)?.id ?? ""));
       } catch {
-        setTests([]);
+        if (!stale) setTests([]);
       }
     };
     void load();
+    return () => {
+      stale = true;
+    };
   }, [departmentId]);
 
   useEffect(() => {
+    let stale = false;
     const load = async (): Promise<void> => {
       if (!testId) {
         setAssignedParameters([]);
@@ -208,25 +249,29 @@ export const CatalogPage = (): JSX.Element => {
       }
       try {
         const p = await catalogApi.listParameters(testId);
+        if (stale) return;
         setAssignedParameters(p);
-        const first = p.at(0)?.id ?? "";
-        setParameterId(first);
+        setParameterId((prev) => (p.some((x) => x.id === prev) ? prev : p.at(0)?.id ?? ""));
       } catch {
-        setAssignedParameters([]);
+        if (!stale) setAssignedParameters([]);
       }
     };
     void load();
+    return () => {
+      stale = true;
+    };
   }, [testId]);
 
   useEffect(() => {
+    let stale = false;
     const load = async (): Promise<void> => {
-      setMsg("");
       if (!parameterId) {
         setRules([]);
         return;
       }
       try {
         const existing = await catalogApi.listRanges(parameterId);
+        if (stale) return;
         setRules(
           existing.length > 0
             ? existing.map((r) => ({
@@ -239,10 +284,13 @@ export const CatalogPage = (): JSX.Element => {
             : [emptyRule()]
         );
       } catch {
-        setRules([emptyRule()]);
+        if (!stale) setRules([emptyRule()]);
       }
     };
     void load();
+    return () => {
+      stale = true;
+    };
   }, [parameterId]);
 
   const selectedParameter = useMemo(
@@ -269,8 +317,9 @@ export const CatalogPage = (): JSX.Element => {
       setDepartmentId(dep.id);
       setNewDepartmentName("");
       setMsg("Department created.");
-    } catch {
-      setMsg("Department create failed.");
+      refreshCatalogViews();
+    } catch (err) {
+      failMsg(err, "Department create failed.");
     } finally {
       setBusy(false);
     }
@@ -279,12 +328,26 @@ export const CatalogPage = (): JSX.Element => {
   const createTest = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
     if (!departmentId) return;
+    const priceMinor = newTestPrice.trim() === "" ? 0 : parseRupeesToMinor(newTestPrice);
+    if (priceMinor == null) {
+      failMsg(null, "Enter a valid price in rupees, e.g. 350 or 350.50");
+      return;
+    }
+    const tat = newTestTat.trim() === "" ? null : Number(newTestTat);
+    if (tat != null && (!Number.isInteger(tat) || tat < 1 || tat > 2160)) {
+      failMsg(null, "Turnaround must be a whole number of hours between 1 and 2160");
+      return;
+    }
     setBusy(true);
     setMsg("");
     try {
       const t = await catalogApi.createTest(departmentId, {
         name: newTestName,
         code: newTestCode || null,
+        priceMinor,
+        sampleType: newTestSample,
+        tubeColor: newTestTube,
+        turnaroundHours: tat,
       });
       setTests((prev) => {
         const exists = prev.some((x) => x.id === t.id);
@@ -295,9 +358,12 @@ export const CatalogPage = (): JSX.Element => {
       setTestId(t.id);
       setNewTestName("");
       setNewTestCode("");
-      setMsg("Test created.");
-    } catch {
-      setMsg("Test create failed.");
+      setNewTestPrice("");
+      setNewTestTat("");
+      setMsg(priceMinor > 0 ? "Test created." : "Test created. Set a price before it can be booked.");
+      refreshCatalogViews();
+    } catch (err) {
+      failMsg(err, "Test create failed.");
     } finally {
       setBusy(false);
     }
@@ -316,13 +382,12 @@ export const CatalogPage = (): JSX.Element => {
       setAllParameters((prev) =>
         [...prev, p].sort((a, b) => a.name.localeCompare(b.name))
       );
-      setParameterId(p.id);
-      if (!assignParameterId) setAssignParameterId(p.id);
+      setAssignParameterId(p.id);
       setNewParameterName("");
       setNewParameterUnit("");
-      setMsg("Parameter created.");
-    } catch {
-      setMsg("Parameter create failed.");
+      setMsg("Parameter created. Assign it to a test in Step 4.");
+    } catch (err) {
+      failMsg(err, "Parameter create failed.");
     } finally {
       setBusy(false);
     }
@@ -330,18 +395,25 @@ export const CatalogPage = (): JSX.Element => {
 
   const assignParameter = async (): Promise<void> => {
     if (!testId || !assignParameterId) return;
+    const targetTestId = testId;
     setBusy(true);
     setMsg("");
     try {
-      await catalogApi.assignParameter(testId, {
+      await catalogApi.assignParameter(targetTestId, {
         parameterId: assignParameterId,
       });
-      const updated = await catalogApi.listParameters(testId);
-      setAssignedParameters(updated);
-      if (!parameterId) setParameterId(updated.at(0)?.id ?? "");
-      setMsg("Assigned.");
-    } catch {
-      setMsg("Assign failed.");
+      const updated = await catalogApi.listParameters(targetTestId);
+      if (testIdRef.current === targetTestId) {
+        setAssignedParameters(updated);
+        setParameterId(assignParameterId);
+      }
+      const assignedName = allParameters.find((p) => p.id === assignParameterId)?.name ?? "Parameter";
+      const testName = tests.find((t) => t.id === targetTestId)?.name ?? "the test";
+      setAssignParameterId("");
+      setMsg(`${assignedName} assigned to ${testName}.`);
+      refreshCatalogViews();
+    } catch (err) {
+      failMsg(err, "Assign failed.");
     } finally {
       setBusy(false);
     }
@@ -349,16 +421,20 @@ export const CatalogPage = (): JSX.Element => {
 
   const unassignParameter = async (pId: string): Promise<void> => {
     if (!testId) return;
+    const targetTestId = testId;
     setBusy(true);
     setMsg("");
     try {
-      await catalogApi.unassignParameter(testId, pId);
-      const updated = await catalogApi.listParameters(testId);
-      setAssignedParameters(updated);
-      if (parameterId === pId) setParameterId(updated.at(0)?.id ?? "");
+      await catalogApi.unassignParameter(targetTestId, pId);
+      const updated = await catalogApi.listParameters(targetTestId);
+      if (testIdRef.current === targetTestId) {
+        setAssignedParameters(updated);
+        if (parameterId === pId) setParameterId(updated.at(0)?.id ?? "");
+      }
       setMsg("Removed.");
-    } catch {
-      setMsg("Remove failed.");
+      refreshCatalogViews();
+    } catch (err) {
+      failMsg(err, "Remove failed.");
     } finally {
       setBusy(false);
     }
@@ -370,9 +446,9 @@ export const CatalogPage = (): JSX.Element => {
     setMsg("");
     try {
       await catalogApi.replaceRanges(parameterId, rules);
-      setMsg("Saved.");
-    } catch {
-      setMsg("Save failed.");
+      setMsg("Ranges saved.");
+    } catch (err) {
+      failMsg(err, "Save failed.");
     } finally {
       setBusy(false);
     }
@@ -415,7 +491,9 @@ export const CatalogPage = (): JSX.Element => {
       </div>
 
       {/* ── Toast ── */}
-      <Toast msg={msg} onDismiss={() => setMsg("")} />
+      <Toast msg={msg} isError={msgIsError} onDismiss={() => setMsg("")} />
+
+      <CatalogTestsManager departments={departments} />
 
       {/* ━━━ STEP 1-3: Create master data ━━━ */}
       <SectionCard>
@@ -452,10 +530,11 @@ export const CatalogPage = (): JSX.Element => {
 
               <form id="create-dept-form" onSubmit={(e) => void createDepartment(e)} className="space-y-2 pt-1">
                 <div>
-                  <label className="text-xs font-medium text-muted-foreground mb-1 block">
+                  <label htmlFor="catalog-new-department" className="text-xs font-medium text-muted-foreground mb-1 block">
                     Department Name
                   </label>
                   <input
+                    id="catalog-new-department"
                     className={inputCls}
                     value={newDepartmentName}
                     onChange={(e) => setNewDepartmentName(e.target.value)}
@@ -496,10 +575,11 @@ export const CatalogPage = (): JSX.Element => {
 
               <form id="create-test-form" onSubmit={(e) => void createTest(e)} className="space-y-2.5 pt-1">
                 <div>
-                  <label className="text-xs font-medium text-muted-foreground mb-1 block">
+                  <label htmlFor="catalog-new-test-department" className="text-xs font-medium text-muted-foreground mb-1 block">
                     Target Department
                   </label>
                   <select
+                    id="catalog-new-test-department"
                     className={selectCls}
                     value={departmentId}
                     onChange={(e) => setDepartmentId(e.target.value)}
@@ -519,10 +599,11 @@ export const CatalogPage = (): JSX.Element => {
 
                 <div className="grid grid-cols-5 gap-2">
                   <div className="col-span-3">
-                    <label className="text-xs font-medium text-muted-foreground mb-1 block">
+                    <label htmlFor="catalog-new-test-name" className="text-xs font-medium text-muted-foreground mb-1 block">
                       Test Name
                     </label>
                     <input
+                      id="catalog-new-test-name"
                       className={inputCls}
                       value={newTestName}
                       onChange={(e) => setNewTestName(e.target.value)}
@@ -530,16 +611,60 @@ export const CatalogPage = (): JSX.Element => {
                     />
                   </div>
                   <div className="col-span-2">
-                    <label className="text-xs font-medium text-muted-foreground mb-1 block">
+                    <label htmlFor="catalog-new-test-code" className="text-xs font-medium text-muted-foreground mb-1 block">
                       Code
                     </label>
                     <input
+                      id="catalog-new-test-code"
                       className={inputCls}
                       value={newTestCode}
                       onChange={(e) => setNewTestCode(e.target.value)}
                       placeholder="TST_CBC"
                     />
                   </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block">
+                    <span className="text-xs font-medium text-muted-foreground mb-1 block">Price (₹)</span>
+                    <input
+                      className={inputCls}
+                      inputMode="decimal"
+                      value={newTestPrice}
+                      onChange={(e) => setNewTestPrice(e.target.value)}
+                      placeholder="Set later"
+                      data-testid="new-test-price"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs font-medium text-muted-foreground mb-1 block">TAT (hours)</span>
+                    <input
+                      className={inputCls}
+                      inputMode="numeric"
+                      value={newTestTat}
+                      onChange={(e) => setNewTestTat(e.target.value)}
+                      placeholder="Optional"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs font-medium text-muted-foreground mb-1 block">Sample</span>
+                    <select className={selectCls} value={newTestSample} onChange={(e) => setNewTestSample(e.target.value)}>
+                      {["BLOOD", "SERUM", "PLASMA", "URINE", "STOOL", "SWAB", "CSF", "OTHER"].map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="text-xs font-medium text-muted-foreground mb-1 block">Tube</span>
+                    <select className={selectCls} value={newTestTube} onChange={(e) => setNewTestTube(e.target.value)}>
+                      {["PURPLE", "GOLD", "RED", "GREY", "BLUE", "GREEN", "CONTAINER"].map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 </div>
               </form>
             </div>
@@ -580,10 +705,11 @@ export const CatalogPage = (): JSX.Element => {
               >
                 <div className="grid grid-cols-5 gap-2">
                   <div className="col-span-3">
-                    <label className="text-xs font-medium text-muted-foreground mb-1 block">
+                    <label htmlFor="catalog-new-parameter-name" className="text-xs font-medium text-muted-foreground mb-1 block">
                       Parameter Name
                     </label>
                     <input
+                      id="catalog-new-parameter-name"
                       className={inputCls}
                       value={newParameterName}
                       onChange={(e) => setNewParameterName(e.target.value)}
@@ -591,10 +717,11 @@ export const CatalogPage = (): JSX.Element => {
                     />
                   </div>
                   <div className="col-span-2">
-                    <label className="text-xs font-medium text-muted-foreground mb-1 block">
+                    <label htmlFor="catalog-new-parameter-unit" className="text-xs font-medium text-muted-foreground mb-1 block">
                       Unit
                     </label>
                     <input
+                      id="catalog-new-parameter-unit"
                       className={inputCls}
                       value={newParameterUnit}
                       onChange={(e) => setNewParameterUnit(e.target.value)}
@@ -722,10 +849,11 @@ export const CatalogPage = (): JSX.Element => {
                 .
               </p>
               <div className="pt-2">
-                <label className="text-xs font-medium text-muted-foreground mb-1 block">
+                <label htmlFor="catalog-assign-parameter" className="text-xs font-medium text-muted-foreground mb-1 block">
                   Select Analyte
                 </label>
                 <select
+                  id="catalog-assign-parameter"
                   className={selectCls}
                   value={assignParameterId}
                   onChange={(e) => setAssignParameterId(e.target.value)}
@@ -734,11 +862,16 @@ export const CatalogPage = (): JSX.Element => {
                   {allParameters.length === 0 ? (
                     <option value="">No parameters available (create one above)</option>
                   ) : (
-                    allParameters.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} {p.unit ? `(${p.unit})` : ""}
-                      </option>
-                    ))
+                    <>
+                      <option value="">Choose a parameter…</option>
+                      {allParameters
+                        .filter((p) => !assignedParameters.some((a) => a.id === p.id))
+                        .map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} {p.unit ? `(${p.unit})` : ""}
+                          </option>
+                        ))}
+                    </>
                   )}
                 </select>
               </div>

@@ -16,6 +16,8 @@ export type User = {
   customPermissions: Permission[];
   refreshTokenHash: string | null;
   createdAt: string;
+  isActive: boolean;
+  mustChangePassword: boolean;
 };
 
 export type PublicUser = {
@@ -27,6 +29,8 @@ export type PublicUser = {
   customPermissions: Permission[];
   effectivePermissions: Permission[];
   createdAt: string;
+  isActive: boolean;
+  mustChangePassword: boolean;
 };
 
 export type JwtPayload = {

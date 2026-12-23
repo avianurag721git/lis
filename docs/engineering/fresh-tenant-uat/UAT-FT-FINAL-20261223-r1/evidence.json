@@ -1,0 +1,56 @@
+{
+  "executionId": "UAT-FT-FINAL-20261223-r1",
+  "tenantId": "uatfinalmy01u740",
+  "subdomain": "uatfinalmy01u740",
+  "labName": "Final UAT Pathology MY01U740",
+  "adminEmail": "manager.my01u740@uat-final.test",
+  "staff": [
+    {
+      "name": "Uat Front Desk",
+      "email": "desk.my01u740@uat-final.test",
+      "role": "RECEPTIONIST",
+      "passwordChangedOnFirstLogin": false
+    },
+    {
+      "name": "Uat Phlebotomist",
+      "email": "phlebo.my01u740@uat-final.test",
+      "role": "PHLEBOTOMIST",
+      "passwordChangedOnFirstLogin": false
+    },
+    {
+      "name": "Uat Technician",
+      "email": "tech.my01u740@uat-final.test",
+      "role": "LAB_TECH",
+      "passwordChangedOnFirstLogin": false
+    },
+    {
+      "name": "Dr Uat Pathologist",
+      "email": "path.my01u740@uat-final.test",
+      "role": "PATHOLOGIST",
+      "passwordChangedOnFirstLogin": false
+    }
+  ],
+  "syntheticPatient": {
+    "name": "Synthetic Patient MY01U740",
+    "dob": "1985-12-24",
+    "expectedAgeYears": 40
+  },
+  "orderId": "",
+  "refundOrderId": "",
+  "sectionsPassed": [
+    "A",
+    "B"
+  ],
+  "evidence": {
+    "A": {
+      "initialProgress": "0%",
+      "catalogTestsAfterTwoReads": 0
+    },
+    "B": {
+      "defaultGstin": "",
+      "defaultNablRegNo": "",
+      "defaultAccreditationLine": "",
+      "loginShowsLabName": true
+    }
+  }
+}

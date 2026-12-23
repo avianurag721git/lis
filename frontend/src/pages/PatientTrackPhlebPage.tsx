@@ -9,11 +9,13 @@ import { LiveTrackingMap, MapPoint } from "../features/logistics/LiveTrackingMap
 export const PatientTrackPhlebPage = (): JSX.Element => {
   const { bookingId = "" } = useParams();
   const [track, setTrack] = useState<PublicTrackPayload | null>(null);
+  const [phoneTail, setPhoneTail] = useState("");
+  const [unlockedTail, setUnlockedTail] = useState("");
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ["public-track", bookingId],
-    queryFn: () => logisticsApi.getPublicTrack(bookingId),
-    enabled: Boolean(bookingId),
+    queryKey: ["public-track", bookingId, unlockedTail],
+    queryFn: () => logisticsApi.getPublicTrack(bookingId, unlockedTail),
+    enabled: Boolean(bookingId) && unlockedTail.length === 4,
     refetchInterval: 60_000
   });
 
@@ -103,6 +105,32 @@ export const PatientTrackPhlebPage = (): JSX.Element => {
       </header>
 
       <main className="mx-auto max-w-3xl px-4 py-6 sm:px-8 space-y-5">
+        {unlockedTail.length !== 4 ? (
+          <form
+            className="card p-4 space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const digits = phoneTail.replace(/\D/g, "");
+              if (digits.length === 4) setUnlockedTail(digits);
+            }}
+          >
+            <label className="form-label" htmlFor="phoneTail">
+              Enter the last 4 digits of the registered mobile number
+            </label>
+            <input
+              id="phoneTail"
+              className="form-input"
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={4}
+              value={phoneTail}
+              onChange={(e) => setPhoneTail(e.target.value.replace(/\D/g, "").slice(0, 4))}
+            />
+            <button type="submit" className="btn btn-primary" disabled={phoneTail.replace(/\D/g, "").length !== 4}>
+              View tracking
+            </button>
+          </form>
+        ) : null}
         {isLoading ? <p className="text-muted-foreground">Loading live tracking…</p> : null}
         {error ? <p className="text-destructive">Unable to load tracking for this booking.</p> : null}
 

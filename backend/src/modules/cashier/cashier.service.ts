@@ -6,7 +6,7 @@ import { HTTP_STATUS } from "../../common/constants/httpStatus";
 import { maxDiscountPercentForRole, UserRole } from "../auth/auth.types";
 import { hasPermission, type Permission } from "../auth/permissions";
 import { tenantService } from "../tenant/tenant.service";
-import { resolveTenantDefaultGst } from "../tenant/tenantFinance";
+import { resolveTenantDefaultGst, resolveTenantLabGstin } from "../tenant/tenantFinance";
 import { ensureBillingSchema } from "../billing/billingSchema";
 import { isUniqueViolation, nextDailyNumber } from "../billing/sequence";
 import { attachTestsToOrderTubes } from "../orders/sampleTubes.util";
@@ -354,7 +354,7 @@ const renderTaxInvoicePdf = async (
     invoice,
     orderNumber: bill.orderNumber,
     items: bill.items,
-    labName: branding.brandingName || "DiagLab Diagnostics",
+    labName: branding.brandingName?.trim() || "Laboratory",
     patientPhone: bill.patientPhone,
     branding: {
       primaryColor: branding.branding.primaryColor,
@@ -464,12 +464,15 @@ export const cashierService = {
         if (item.itemType === "TEST") {
           if (!item.testId) throw new AppError("testId required", HTTP_STATUS.BAD_REQUEST, "TEST_ID_REQUIRED");
           const t = (
-            await client.query(`SELECT id, name, price_minor FROM tests WHERE tenant_id = $1 AND id = $2`, [
+            await client.query(`SELECT id, name, price_minor, is_active FROM tests WHERE tenant_id = $1 AND id = $2`, [
               tenantId,
               item.testId
             ])
           ).rows[0];
           if (!t) throw new AppError("Test not found", HTTP_STATUS.NOT_FOUND, "TEST_NOT_FOUND");
+          if (t.is_active === false) {
+            throw new AppError(`Test "${t.name}" is inactive and cannot be billed.`, HTTP_STATUS.CONFLICT, "TEST_INACTIVE");
+          }
           if (!(Number(t.price_minor) > 0)) {
             throw new AppError(`Test "${t.name}" has no price configured`, HTTP_STATUS.CONFLICT, "TEST_PRICE_NOT_SET");
           }
@@ -646,6 +649,7 @@ export const cashierService = {
       bill.subtotalMinor > 0 ? Math.round((bill.discountMinor / bill.subtotalMinor) * 10000) / 100 : 0;
     const id = randomUUID();
     const net = taxable + taxTotal;
+    const labGstin = await resolveTenantLabGstin(tenantId);
 
     for (let attempt = 1; ; attempt += 1) {
       const invoiceNumber = await nextDailyNumber(tenantId, "INV");
@@ -656,8 +660,8 @@ export const cashierService = {
              subtotal_minor, discount_minor, discount_percent, taxable_minor,
              cgst_minor, sgst_minor, igst_minor, tax_rate_percent, net_amount_minor,
              paid_amount_minor, due_amount_minor, status, discount_authorized_by, discount_authorizer_role,
-             created_by_user_id
-           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,0,$16,'UNPAID',$17,$18,$19)
+             created_by_user_id, lab_gstin
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,0,$16,'UNPAID',$17,$18,$19,$20)
            ON CONFLICT (tenant_id, order_id) DO NOTHING
            RETURNING id`,
           [
@@ -679,7 +683,8 @@ export const cashierService = {
             net,
             userId,
             role,
-            userId
+            userId,
+            labGstin
           ]
         );
         if (!inserted.rows[0]) {
@@ -941,7 +946,10 @@ export const cashierService = {
               ci.patient_id, ci.patient_name, p.phone AS patient_phone,
               ci.status, COALESCE(o.payment_status, ci.status) AS payment_status,
               ci.subtotal_minor, ci.discount_minor, ci.tax_rate_percent,
-              ci.net_amount_minor, ci.paid_amount_minor, ci.due_amount_minor, ci.created_at
+              ci.net_amount_minor, ci.paid_amount_minor, ci.due_amount_minor, ci.created_at,
+              COALESCE(ci.refunded_amount_minor, 0) AS refunded_amount_minor, o.status AS order_status,
+              (SELECT COUNT(*)::int FROM cashier_refunds cr
+                WHERE cr.tenant_id = ci.tenant_id AND cr.invoice_id = ci.id AND cr.status = 'PENDING') AS pending_refunds
        FROM cashier_invoices ci
        JOIN order_bookings o ON o.id = ci.order_id AND o.tenant_id = ci.tenant_id
        LEFT JOIN patients p ON p.id = ci.patient_id
@@ -967,6 +975,9 @@ export const cashierService = {
       netAmountMinor: Number(r.net_amount_minor),
       paidAmountMinor: Number(r.paid_amount_minor),
       dueAmountMinor: Number(r.due_amount_minor),
+      refundedAmountMinor: Number(r.refunded_amount_minor ?? 0),
+      orderStatus: String(r.order_status),
+      pendingRefunds: Number(r.pending_refunds ?? 0),
       createdAt: new Date(String(r.created_at)).toISOString()
     }));
   },

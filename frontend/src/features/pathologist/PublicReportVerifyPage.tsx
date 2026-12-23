@@ -6,6 +6,8 @@ import { env } from "../../utils/env";
 type VerifyResult = {
   valid: boolean;
   orderId: string;
+  labName?: string;
+  labLogoUrl?: string;
   orderNumber?: string;
   reportDate?: string;
   version?: number;
@@ -63,9 +65,18 @@ export const PublicReportVerifyPage = (): JSX.Element => {
   return (
     <main className="verify-page">
       <div className="verify-card">
-        <div className="verify-brand">DiagLab · Report authenticity</div>
+        <div className="verify-brand" data-testid="verify-lab-name">
+          {result?.valid && result.labLogoUrl ? (
+            <img src={result.labLogoUrl} alt="" style={{ height: 28, marginRight: 8, verticalAlign: "middle" }} />
+          ) : null}
+          {result?.valid && result.labName ? `${result.labName} · Report authenticity` : "Report authenticity"}
+        </div>
         <h1>Public verification</h1>
-        <p className="text-muted">Confirm this report was issued by the laboratory.</p>
+        <p className="text-muted">
+          {result?.valid && result.labName
+            ? `Confirm this report was issued by ${result.labName}.`
+            : "Confirm this report was issued by the laboratory."}
+        </p>
 
         {loading ? <p>Checking report…</p> : null}
         {error ? (

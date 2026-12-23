@@ -68,9 +68,10 @@ export const logisticsApi = {
     return res.data.data.trip;
   },
 
-  getPublicTrack: async (bookingId: string): Promise<PublicTrackPayload> => {
+  getPublicTrack: async (bookingId: string, phoneTail: string): Promise<PublicTrackPayload> => {
     const res = await axios.get<{ success: boolean; data: PublicTrackPayload }>(
-      `${env.apiUrl}/api/logistics/track/${bookingId}`
+      `${env.apiUrl}/api/logistics/track/${bookingId}`,
+      { params: { phoneTail } }
     );
     return res.data.data;
   }

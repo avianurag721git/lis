@@ -25,7 +25,7 @@ import { useDashboardRealtime, useLisQueries } from "./useDashboardRealtime";
 const PIE_COLORS = ["#0f766e", "#2563eb", "#d97706", "#7c3aed", "#b91c1c"];
 
 export const ExecutiveDashboard = (): JSX.Element => {
-  const { activeBranch, activeBranchLabel, setActiveBranch } = useTenant();
+  const { activeChannel, activeChannelLabel, setActiveChannel } = useTenant();
   const { executive, tat, rejections } = useLisQueries();
   useDashboardRealtime(["dash-executive", "dash-tat", "dash-rejections"]);
 
@@ -49,39 +49,20 @@ export const ExecutiveDashboard = (): JSX.Element => {
     })) ?? [];
 
   const displayCollectionChart = useMemo(() => {
-    if (activeBranch === "all" || !collectionChart.length) return collectionChart;
-    if (activeBranch === "main") {
-      const filtered = collectionChart.filter((c) => c.name.toLowerCase().includes("walk"));
-      return filtered.length > 0 ? filtered : collectionChart;
-    }
-    if (activeBranch === "satellite") {
-      const filtered = collectionChart.filter((c) => c.name.toLowerCase().includes("home"));
-      return filtered.length > 0 ? filtered : collectionChart;
-    }
-    if (activeBranch === "b2b-hub") {
-      const filtered = collectionChart.filter(
-        (c) => c.name.toLowerCase().includes("b2b") || c.name.toLowerCase().includes("franchise")
-      );
-      return filtered.length > 0 ? filtered : collectionChart;
-    }
-    return collectionChart;
-  }, [activeBranch, collectionChart]);
+    if (activeChannel === "all") return collectionChart;
+    return (exe?.byCollectionType ?? [])
+      .filter((r) => r.collectionType === activeChannel)
+      .map((r) => ({
+        name: r.collectionType.replace(/_/g, " "),
+        revenue: Number((r.revenueMinor / 100).toFixed(2)),
+        orders: r.orderCount
+      }));
+  }, [activeChannel, collectionChart, exe]);
 
-  const displayBranchChart = useMemo(() => {
-    if (activeBranch === "all" || !branchChart.length) return branchChart;
-    if (activeBranch === "main") {
-      const filtered = branchChart.filter((b) => b.name.toLowerCase().includes("main"));
-      return filtered.length > 0 ? filtered : branchChart;
-    }
-    if (activeBranch === "b2b-hub") {
-      const filtered = branchChart.filter((b) => !b.name.toLowerCase().includes("main"));
-      return filtered.length > 0 ? filtered : branchChart;
-    }
-    return branchChart;
-  }, [activeBranch, branchChart]);
+  const displayBranchChart = branchChart;
 
   const salesOrdersChart =
-    displayCollectionChart.length > 0
+    displayCollectionChart.length > 0 || activeChannel !== "all"
       ? displayCollectionChart
       : [
           {
@@ -118,18 +99,20 @@ export const ExecutiveDashboard = (): JSX.Element => {
 
       <DashboardModuleBookmarks />
 
-      {activeBranch !== "all" && (
+      {activeChannel !== "all" && (
         <div className="flex items-center justify-between p-3 rounded-xl border border-primary/30 bg-primary/10 mb-4 shadow-sm">
           <div className="flex items-center gap-2 text-xs font-semibold text-primary">
             <GitBranch size={15} />
-            <span>Branch Filter Active: <strong>{activeBranchLabel}</strong></span>
+            <span>
+              Collection channel filter: <strong>{activeChannelLabel}</strong> (applies to the sales-by-channel chart)
+            </span>
           </div>
           <button
             type="button"
-            onClick={() => setActiveBranch("all")}
+            onClick={() => setActiveChannel("all")}
             className="text-xs font-medium text-muted-foreground hover:text-foreground underline"
           >
-            Show All Branches
+            Show all channels
           </button>
         </div>
       )}
