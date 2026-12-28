@@ -1,3 +1,5 @@
+import { formatDate } from "../date/dateFormat";
+
 export const AGE_UNITS = ["DAYS", "MONTHS", "YEARS"] as const;
 export type AgeUnit = (typeof AGE_UNITS)[number];
 
@@ -60,7 +62,7 @@ export const formatIsoDateDisplay = (dob: string | null | undefined): string => 
   if (!dob) return "—";
   const d = parseIsoDate(dob);
   if (!d) return dob;
-  return d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+  return formatDate(d);
 };
 
 const startOfLocalDay = (d: Date): Date => new Date(d.getFullYear(), d.getMonth(), d.getDate());

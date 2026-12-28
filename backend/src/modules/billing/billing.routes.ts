@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
+import { optionalMobile10Schema } from "../../common/validation/mobileSchema";
 import { authenticate } from "../../common/middleware/auth.middleware";
 import { attachUserPermissions, requirePermission } from "../../common/middleware/permission.middleware";
 import { requireTenant } from "../../common/middleware/tenant.middleware";
@@ -22,8 +23,8 @@ const createInvoiceSchema = z.object({
       patient: z
         .object({
           name: z.string().min(1).max(120).optional(),
-          phone: z.string().max(30).optional(),
-          mobile: z.string().max(30).optional(),
+          phone: optionalMobile10Schema,
+          mobile: optionalMobile10Schema,
           gender: z.enum(["MALE", "FEMALE", "OTHER"]).nullable().optional(),
           ageYears: z.number().int().min(0).max(130).nullable().optional()
         })

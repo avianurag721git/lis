@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { sanitizeMobileInput } from "../utils/phone";
 import {
   Calendar,
   CheckCircle2,
@@ -221,11 +222,15 @@ export const PatientsPage = (): JSX.Element => {
               />
             </label>
             <label className="form-label">
-              Phone number (optional)
+              Mobile number (10 digits, optional)
               <input
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="+91..."
+                onChange={(e) => setPhone(sanitizeMobileInput(e.target.value))}
+                inputMode="numeric"
+                minLength={10}
+                maxLength={10}
+                pattern="\d{10}"
+                placeholder="10-digit mobile"
                 className="form-control"
               />
             </label>

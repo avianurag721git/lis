@@ -2,6 +2,7 @@ import { ChangeEvent, useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { CheckCircle2, ShieldAlert, ShieldCheck } from "lucide-react";
 import { env } from "../../utils/env";
+import { formatDateTime } from "../../utils/dateFormat";
 
 type VerifyResult = {
   valid: boolean;
@@ -112,7 +113,7 @@ export const PublicReportVerifyPage = (): JSX.Element => {
                   </li>
                   <li>
                     <span>Report issued</span>
-                    <strong>{result.reportDate ? new Date(result.reportDate).toLocaleString() : "—"}</strong>
+                    <strong>{result.reportDate ? formatDateTime(result.reportDate) : "—"}</strong>
                   </li>
                   <li>
                     <span>Version</span>

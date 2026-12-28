@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { TenantBranding } from "./tenant.types";
 import type { ReportLayoutConfig, ReportPatientFieldId } from "./reportLayout.types";
 import { isFieldEnabled, sortedEnabled } from "./reportLayout.types";
@@ -10,8 +10,29 @@ type Props = {
   layout: ReportLayoutConfig;
 };
 
+const A4_WIDTH_PX = (210 * 96) / 25.4; // 210mm in CSS px (~793.7px)
+
 export const ReportLivePreview = ({ branding, labName, layout }: Props): JSX.Element => {
-  const [scale, setScale] = useState<number>(0.65);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [fitWidth, setFitWidth] = useState<boolean>(true);
+  const [scale, setScale] = useState<number>(0.55);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !fitWidth) return;
+
+    const updateFitScale = () => {
+      // Subtract horizontal padding (24px-40px) so the full A4 width fits comfortably
+      const available = Math.max(240, el.clientWidth - 32);
+      const next = Math.min(1, Math.max(0.35, Number((available / A4_WIDTH_PX).toFixed(2))));
+      setScale(next);
+    };
+
+    updateFitScale();
+    const ro = new ResizeObserver(updateFitScale);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [fitWidth]);
 
   const primary = branding.primaryColor || "#0b5cab";
   const secondary = branding.secondaryColor || "#b91c1c";
@@ -22,15 +43,15 @@ export const ReportLivePreview = ({ branding, labName, layout }: Props): JSX.Ele
   // Sample patient dummy data for preview
   const samplePatient: Record<ReportPatientFieldId, { label: string; value: string; bold?: boolean }> = {
     patientName: { label: "Patient Name", value: "SMITH, JOHN (Yash M. Patel)", bold: true },
-    dob: { label: "DOB", value: "12-May-1992" },
+    dob: { label: "DOB", value: "12/05/1992" },
     ageGender: { label: "Age / Gender", value: "32 Yrs / Male" },
     patientId: { label: "Patient ID", value: "UHID-79028232" },
     labId: { label: "Lab ID / Order", value: "ORD-2026-9921" },
     status: { label: "Report Status", value: "Final / Verified" },
     referredBy: { label: "Ref. By", value: "Dr. Henry Slater, MD" },
-    collectedAt: { label: "Sample Collected", value: "24-Nov-2026 08:30" },
-    receivedAt: { label: "Sample Received", value: "24-Nov-2026 09:15" },
-    reportedAt: { label: "Reported At", value: "24-Nov-2026 11:45" },
+    collectedAt: { label: "Sample Collected", value: "24/11/2026, 08:30" },
+    receivedAt: { label: "Sample Received", value: "24/11/2026, 09:15" },
+    reportedAt: { label: "Reported At", value: "24/11/2026, 11:45" },
     sampleQuality: { label: "Sample Quality", value: "Normal (Non-hemolyzed)" },
     phone: { label: "Contact No", value: "+91 98765 43210" }
   };
@@ -82,9 +103,9 @@ export const ReportLivePreview = ({ branding, labName, layout }: Props): JSX.Ele
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => setScale(0.62)}
+            onClick={() => setFitWidth(true)}
             className={`px-1.5 py-0.5 rounded text-[10px] font-medium transition ${
-              scale === 0.62 ? "bg-sky-500 text-slate-950 font-bold" : "bg-slate-700/60 text-slate-300 hover:bg-slate-700"
+              fitWidth ? "bg-sky-500 text-slate-950 font-bold" : "bg-slate-700/60 text-slate-300 hover:bg-slate-700"
             }`}
             title="Fit Width"
           >
@@ -92,7 +113,10 @@ export const ReportLivePreview = ({ branding, labName, layout }: Props): JSX.Ele
           </button>
           <button
             type="button"
-            onClick={() => setScale((s) => Math.max(0.4, Number((s - 0.05).toFixed(2))))}
+            onClick={() => {
+              setFitWidth(false);
+              setScale((s) => Math.max(0.35, Number((s - 0.05).toFixed(2))));
+            }}
             className="p-1 rounded hover:bg-slate-700 text-slate-400 hover:text-white transition"
             title="Zoom Out"
           >
@@ -103,7 +127,10 @@ export const ReportLivePreview = ({ branding, labName, layout }: Props): JSX.Ele
           </span>
           <button
             type="button"
-            onClick={() => setScale((s) => Math.min(1.2, Number((s + 0.05).toFixed(2))))}
+            onClick={() => {
+              setFitWidth(false);
+              setScale((s) => Math.min(1.2, Number((s + 0.05).toFixed(2))));
+            }}
             className="p-1 rounded hover:bg-slate-700 text-slate-400 hover:text-white transition"
             title="Zoom In"
           >
@@ -111,7 +138,7 @@ export const ReportLivePreview = ({ branding, labName, layout }: Props): JSX.Ele
           </button>
           <button
             type="button"
-            onClick={() => setScale(0.62)}
+            onClick={() => setFitWidth(true)}
             className="p-1 rounded hover:bg-slate-700 text-slate-400 hover:text-white transition ml-0.5"
             title="Reset Zoom"
           >
@@ -121,13 +148,13 @@ export const ReportLivePreview = ({ branding, labName, layout }: Props): JSX.Ele
       </div>
 
       {/* Canvas Scroll Area */}
-      <div className="flex-1 overflow-auto p-3 sm:p-5 flex justify-center items-start bg-slate-950/70">
+      <div ref={scrollRef} className="flex-1 overflow-auto p-3 sm:p-4 bg-slate-950/70">
         <div
           style={{
             width: `${210 * scale}mm`,
-            minHeight: `${297 * scale}mm`
+            height: `${297 * scale}mm`
           }}
-          className="flex justify-center shrink-0 transition-all duration-150"
+          className="relative mx-auto shrink-0 transition-all duration-150"
         >
           <div
             style={{
@@ -137,7 +164,7 @@ export const ReportLivePreview = ({ branding, labName, layout }: Props): JSX.Ele
               minHeight: "297mm",
               boxShadow: "0 25px 50px -12px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08)"
             }}
-            className="bg-white text-slate-900 rounded-sm p-[12mm] transition-transform duration-150 relative font-sans text-[11px] leading-tight select-none shrink-0"
+            className="absolute top-0 left-0 bg-white text-slate-900 rounded-sm p-[12mm] transition-transform duration-150 font-sans text-[11px] leading-tight select-none"
           >
           {/* ============================================================== */}
           {/* HEADER SECTION (Driven by layoutMode)                           */}
@@ -239,35 +266,15 @@ export const ReportLivePreview = ({ branding, labName, layout }: Props): JSX.Ele
                 {/* Left: Brand Logo + Facility Info */}
                 <div className="flex items-center gap-3">
                   {branding.logoUrl ? (
-                    <img src={branding.logoUrl} alt="Logo" className="h-12 max-w-[90px] object-contain" />
+                    <img src={branding.logoUrl} alt="Logo" className="h-12 max-w-[90px] object-contain shrink-0" />
                   ) : (
                     <div
-                      className="w-12 h-12 rounded-lg font-extrabold flex items-center justify-center text-white text-lg shadow-md"
+                      className="w-12 h-12 rounded-lg font-extrabold flex items-center justify-center text-white text-lg shadow-md shrink-0"
                       style={{ backgroundColor: primary }}
                     >
                       {labName.slice(0, 2).toUpperCase()}
                     </div>
                   )}
-
-                  {/* Badges */}
-                  <div className="flex flex-col gap-1">
-                    {branding.showNablBadge && (
-                      <span
-                        className="px-1.5 py-0.5 rounded text-[8.5px] font-bold text-white tracking-wider flex items-center gap-1 shadow-sm"
-                        style={{ backgroundColor: primary }}
-                      >
-                        <ShieldCheck className="w-2.5 h-2.5" /> NABL {branding.nablRegNo || "MC-2849"}
-                      </span>
-                    )}
-                    {branding.showNabhBadge && (
-                      <span
-                        className="px-1.5 py-0.5 rounded text-[8.5px] font-bold text-white tracking-wider flex items-center gap-1 shadow-sm"
-                        style={{ backgroundColor: secondary }}
-                      >
-                        <CheckCircle2 className="w-2.5 h-2.5" /> NABH ACCREDITED
-                      </span>
-                    )}
-                  </div>
 
                   <div className="space-y-0.5">
                     <h2 className="text-lg font-black tracking-tight" style={{ color: primary }}>
@@ -278,6 +285,26 @@ export const ReportLivePreview = ({ branding, labName, layout }: Props): JSX.Ele
                     </p>
                     {branding.accreditationLine && (
                       <p className="text-[9px] text-slate-500">{branding.accreditationLine}</p>
+                    )}
+                    {(branding.showNablBadge || branding.showNabhBadge) && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        {branding.showNablBadge && (
+                          <span
+                            className="px-1.5 py-0.5 rounded text-[8.5px] font-bold text-white tracking-wider inline-flex items-center gap-1 shadow-sm"
+                            style={{ backgroundColor: primary }}
+                          >
+                            <ShieldCheck className="w-2.5 h-2.5" /> NABL {branding.nablRegNo || "MC-2849"}
+                          </span>
+                        )}
+                        {branding.showNabhBadge && (
+                          <span
+                            className="px-1.5 py-0.5 rounded text-[8.5px] font-bold text-white tracking-wider inline-flex items-center gap-1 shadow-sm"
+                            style={{ backgroundColor: secondary }}
+                          >
+                            <CheckCircle2 className="w-2.5 h-2.5" /> NABH ACCREDITED
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>

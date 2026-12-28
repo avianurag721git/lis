@@ -5,6 +5,7 @@ import { connectRealtime, requestedRealtimeTenant } from "../../services/realtim
 import { useTenant } from "../../modules/tenant/tenant.context";
 import { logisticsApi, HomeCollectionTrip } from "./logistics.service";
 import { LiveTrackingMap, MapPoint } from "./LiveTrackingMap";
+import { formatDateTime } from "../../utils/dateFormat";
 
 type LiveTrip = HomeCollectionTrip & { bookingId: string };
 
@@ -121,7 +122,7 @@ export const PhlebotomistLiveTracker = (): JSX.Element => {
                   {trip.destinationAddress ?? "Address pending"}
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
-                  Started {new Date(trip.startedAt).toLocaleString()}
+                  Started {formatDateTime(trip.startedAt)}
                 </p>
               </div>
               <div className="text-sm">

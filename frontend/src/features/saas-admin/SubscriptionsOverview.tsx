@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { CreditCard, Calendar, CheckCircle2, AlertCircle, Clock } from "lucide-react";
 import { saasAdminApi, SubscriptionRow } from "./saasAdmin.service";
+import { formatDate } from "../../utils/dateFormat";
 
 export const SubscriptionsOverview = (): JSX.Element => {
   const { data: subscriptions = [], isLoading, error, refetch } = useQuery({
@@ -100,7 +101,7 @@ export const SubscriptionsOverview = (): JSX.Element => {
                 </tr>
               ) : (
                 subscriptions.map((sub) => {
-                  const endsAt = sub.currentPeriodEnd ? new Date(sub.currentPeriodEnd).toLocaleDateString() : "Perpetual";
+                  const endsAt = sub.currentPeriodEnd ? formatDate(sub.currentPeriodEnd) : "Perpetual";
                   const tariff = planPricing[sub.plan] ?? 0;
                   return (
                     <tr key={sub.id} className="hover:bg-canvas-subtle/30 transition-colors">

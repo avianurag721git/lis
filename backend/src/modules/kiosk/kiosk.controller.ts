@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from "express";
 import { z } from "zod";
+import { mobile10Schema } from "../../common/validation/mobileSchema";
 import { AppError } from "../../common/errors/AppError";
 import { HTTP_STATUS } from "../../common/constants/httpStatus";
 import { validate } from "../../common/middleware/validate.middleware";
@@ -20,7 +21,7 @@ export const kioskCatalog = async (_req: Request, res: Response, next: NextFunct
 export const kioskBookSchema = validate(
   z.object({
     body: z.object({
-      mobile: z.string().regex(/^\+?\d{10,15}$/, "Enter a valid mobile number"),
+      mobile: mobile10Schema,
       patientName: z.string().trim().max(120).optional(),
       testIds: z.array(z.string().uuid()).min(1).max(30),
       paymentReference: z.string().trim().min(4).max(80).optional()

@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import PDFDocument from "pdfkit";
+import { formatDateTime } from "../../common/date/dateFormat";
 import { CashierInvoice, OrderBillLine } from "./cashier.types";
 
 const invoicesDir = path.resolve(process.cwd(), "storage", "tax-invoices");
@@ -121,7 +122,7 @@ const drawMetaBox = (
   label("ORDER NO.", midX, row1);
   value(orderNumber, midX, row1 + 10);
   label("DATE", rightX, row1);
-  value(new Date(invoice.createdAt).toLocaleString("en-IN"), rightX, row1 + 10, 140);
+  value(formatDateTime(invoice.createdAt), rightX, row1 + 10, 140);
 
   label("PATIENT", leftX, row3);
   value(invoice.patientName, leftX, row3 + 10, 170);

@@ -11,6 +11,7 @@ import { useTenant } from "../modules/tenant/tenant.context";
 import { useAuth } from "../modules/auth/auth.context";
 import { billingApi } from "../features/billing/billing.service";
 import { NumberField } from "../components/NumberField";
+import { formatDateTime } from "../utils/dateFormat";
 
 type PayMode = "manual" | "online";
 type InvoiceSource = "order" | "adhoc";
@@ -471,7 +472,7 @@ export const PaymentPage = (): JSX.Element => {
                   <tbody>
                     {history.map((tx) => (
                       <tr key={tx.id}>
-                        <td>{new Date(tx.createdAt).toLocaleString()}</td>
+                        <td>{formatDateTime(tx.createdAt)}</td>
                         <td>{tx.method}</td>
                         <td>{formatMoney(tx.amount)}</td>
                         <td>
@@ -523,7 +524,7 @@ export const PaymentPage = (): JSX.Element => {
                     <tbody>
                       {refunds.map((r) => (
                         <tr key={r.id}>
-                          <td>{new Date(r.createdAt).toLocaleString()}</td>
+                          <td>{formatDateTime(r.createdAt)}</td>
                           <td>{formatMoney(r.amount)}</td>
                           <td className="mono small">{r.transactionId}</td>
                           <td>{r.reason ?? "—"}</td>

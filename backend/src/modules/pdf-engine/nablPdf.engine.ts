@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import PDFDocument from "pdfkit";
+import { formatDateTime } from "../../common/date/dateFormat";
 import { fetchSafeImage } from "../../common/security/safeFetch";
 import QRCode from "qrcode";
 import bwipjs from "bwip-js/node";
@@ -63,13 +64,7 @@ export const decryptReportBuffer = (payload: Buffer): Buffer => {
   return Buffer.concat([decipher.update(data), decipher.final()]);
 };
 
-const formatDt = (iso: string | null | undefined): string => {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-};
+const formatDt = (iso: string | null | undefined): string => formatDateTime(iso);
 
 const formatDob = (dob: string | null | undefined): string => formatIsoDateDisplay(dob);
 

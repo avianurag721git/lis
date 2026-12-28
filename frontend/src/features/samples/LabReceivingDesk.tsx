@@ -8,6 +8,7 @@ import type { SampleDto } from "../orders/orders.service";
 import { connectRealtime, requestedRealtimeTenant } from "../../services/realtime";
 import { useTenant } from "../../modules/tenant/tenant.context";
 import { OrderPipelineTracker } from "../../components/OrderPipelineTracker";
+import { formatDateTime } from "../../utils/dateFormat";
 
 const actionLabel = (action: string): string => {
   switch (action) {
@@ -221,7 +222,7 @@ export const LabReceivingDesk = (): JSX.Element => {
                     {s.tubeColor} / {s.sampleType}
                   </td>
                   <td>{s.status}</td>
-                  <td>{new Date(s.updatedAt).toLocaleString()}</td>
+                  <td>{formatDateTime(s.updatedAt)}</td>
                   <td className="text-right">
                     {s.status === "REJECTED" && !s.replacedBySampleId && !recollectedIds.has(s.id) ? (
                       <button

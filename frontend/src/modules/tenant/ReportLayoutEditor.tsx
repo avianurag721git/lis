@@ -43,8 +43,8 @@ const FieldRow = <T extends string>({
   onGroup,
   onAlign
 }: FieldRowProps<T>): JSX.Element => (
-  <div className="flex items-center justify-between gap-3 py-2 px-3 rounded-lg border border-slate-700/50 bg-slate-800/40 hover:bg-slate-800/70 transition text-xs">
-    <label className="flex items-center gap-2.5 cursor-pointer flex-1 min-w-0 select-none">
+  <div className="flex flex-wrap items-center justify-between gap-2 py-2 px-3 rounded-lg border border-slate-700/50 bg-slate-800/40 hover:bg-slate-800/70 transition text-xs">
+    <label className="flex items-center gap-2.5 cursor-pointer flex-1 min-w-[140px] select-none">
       <input
         type="checkbox"
         checked={field.enabled}
@@ -56,7 +56,7 @@ const FieldRow = <T extends string>({
       </span>
     </label>
 
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2 shrink-0">
       {groupOptions && (
         <select
           aria-label={`${label} group`}
@@ -240,7 +240,7 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6">
       {/* 1. Header Layout Preset Selector */}
       <div className="space-y-3">
         <label className="text-xs font-bold uppercase tracking-wider text-slate-400 block">
@@ -330,7 +330,7 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
       </div>
 
       {/* Editor Sub-Tabs Navigation */}
-      <div className="flex border-b border-slate-700 gap-1 overflow-x-auto pb-1 text-xs font-medium">
+      <div className="flex flex-wrap border-b border-slate-700 gap-1 pb-1 text-xs font-medium">
         <button
           type="button"
           onClick={() => setActiveTab("header")}
@@ -513,7 +513,7 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-slate-700/60 text-slate-300 uppercase">
                       {cf.group}
                     </span>

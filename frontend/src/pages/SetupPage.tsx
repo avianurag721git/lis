@@ -8,6 +8,7 @@ import {
   ONBOARDING_QUERY_KEY
 } from "../modules/tenant/onboarding.service";
 import { useTenant } from "../modules/tenant/tenant.context";
+import { formatDateTime } from "../utils/dateFormat";
 
 const STEP_META: Record<OnboardingStepId, { title: string; to: string; action: string }> = {
   organization: { title: "Organization details", to: "/settings/tenant", action: "Open lab settings" },
@@ -97,7 +98,7 @@ export const SetupPage = (): JSX.Element => {
         </div>
         {data.completedAt ? (
           <p className="mt-3 text-sm text-medical-emerald" role="status">
-            Your laboratory was marked ready on {new Date(data.completedAt).toLocaleString()}.
+            Your laboratory was marked ready on {formatDateTime(data.completedAt)}.
           </p>
         ) : null}
       </div>

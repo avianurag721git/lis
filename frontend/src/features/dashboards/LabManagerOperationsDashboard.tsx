@@ -1,5 +1,6 @@
 import { AlertTriangle, FlaskConical, Truck, UserRound } from "lucide-react";
 import { useDashboardRealtime, useLisQueries } from "./useDashboardRealtime";
+import { formatDateTime } from "../../utils/dateFormat";
 
 const STAGE_LABELS: Record<string, string> = {
   BOOKED: "Booked",
@@ -56,7 +57,7 @@ export const LabManagerOperationsDashboard = (): JSX.Element => {
                 <span>
                   {a.parameterName} = {a.value ?? "—"} · notify clinician
                 </span>
-                <span className="text-muted">{new Date(a.flaggedAt).toLocaleString()}</span>
+                <span className="text-muted">{formatDateTime(a.flaggedAt)}</span>
               </li>
             ))}
           </ul>
@@ -92,7 +93,7 @@ export const LabManagerOperationsDashboard = (): JSX.Element => {
                       {p.userId.slice(0, 8)}…
                     </td>
                     <td>{p.activeCollections}</td>
-                    <td>{p.lastCollectedAt ? new Date(p.lastCollectedAt).toLocaleString() : "—"}</td>
+                    <td>{p.lastCollectedAt ? formatDateTime(p.lastCollectedAt) : "—"}</td>
                   </tr>
                 ))
               )}

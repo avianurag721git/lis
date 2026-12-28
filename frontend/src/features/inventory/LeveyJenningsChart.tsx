@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { formatLabelKey } from "../../utils/formatLabel";
+import { formatDate, formatDateTime } from "../../utils/dateFormat";
 import {
   CartesianGrid,
   ComposedChart,
@@ -53,7 +54,7 @@ export const LeveyJenningsChart = ({ points, bands, instrumentHint }: Props): JS
     () =>
       points.map((p, i) => ({
         idx: i + 1,
-        label: new Date(p.runDate).toLocaleDateString(),
+        label: formatDate(p.runDate),
         value: p.observedValue,
         fill: pointColor(p),
         point: p
@@ -124,7 +125,7 @@ export const LeveyJenningsChart = ({ points, bands, instrumentHint }: Props): JS
             </button>
           </div>
           <p>
-            <strong>{new Date(selected.runDate).toLocaleString()}</strong> · {formatLabelKey(selected.controlLevel)}
+            <strong>{formatDateTime(selected.runDate)}</strong> · {formatLabelKey(selected.controlLevel)}
           </p>
           <p>
             Observed <strong>{selected.observedValue}</strong> (z={selected.zScore ?? "—"})

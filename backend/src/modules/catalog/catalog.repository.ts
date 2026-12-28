@@ -87,6 +87,19 @@ const assertParameterOwned = async (tenantId: string, parameterId: string): Prom
   }
 };
 
+const deriveCriticalLimitsFromRanges = (
+  rules: Array<{ normalMin?: number | null; normalMax?: number | null }>,
+  criticalLow: number | null,
+  criticalHigh: number | null
+): { criticalLow: number | null; criticalHigh: number | null } => {
+  const mins = rules.map((r) => r.normalMin).filter((v): v is number => v != null && Number.isFinite(v));
+  const maxes = rules.map((r) => r.normalMax).filter((v): v is number => v != null && Number.isFinite(v));
+  return {
+    criticalLow: criticalLow ?? (mins.length > 0 ? Math.min(...mins) : null),
+    criticalHigh: criticalHigh ?? (maxes.length > 0 ? Math.max(...maxes) : null)
+  };
+};
+
 const validateRangesAndCriticals = (
   rules: Array<Omit<ParameterNormalRangeRule, "id">>,
   criticalLow: number | null,
@@ -106,16 +119,16 @@ const validateRangesAndCriticals = (
     if (r.normalMin != null && r.normalMax != null && r.normalMin > r.normalMax) {
       throw new AppError("normalMin must be <= normalMax", HTTP_STATUS.BAD_REQUEST, "INVALID_NORMAL_RANGE");
     }
-    if (criticalLow != null && r.normalMin != null && criticalLow >= r.normalMin) {
+    if (criticalLow != null && r.normalMin != null && criticalLow > r.normalMin) {
       throw new AppError(
-        `criticalLow (${criticalLow}) must be less than normalMin (${r.normalMin})`,
+        `criticalLow (${criticalLow}) must be <= normalMin (${r.normalMin})`,
         HTTP_STATUS.BAD_REQUEST,
         "INVALID_CRITICAL_LIMITS"
       );
     }
-    if (criticalHigh != null && r.normalMax != null && criticalHigh <= r.normalMax) {
+    if (criticalHigh != null && r.normalMax != null && criticalHigh < r.normalMax) {
       throw new AppError(
-        `criticalHigh (${criticalHigh}) must be greater than normalMax (${r.normalMax})`,
+        `criticalHigh (${criticalHigh}) must be >= normalMax (${r.normalMax})`,
         HTTP_STATUS.BAD_REQUEST,
         "INVALID_CRITICAL_LIMITS"
       );
@@ -681,10 +694,11 @@ export const catalogRepository = {
       criticalHigh: number | null;
       methodology: string | null;
       analyzerCode: string | null;
-    }>
+    }>,
+    preloadedExisting?: ParameterDetail
   ): Promise<ParameterDetail> {
     ensurePg();
-    const existing = await this.getParameterById(tenantId, parameterId);
+    const existing = preloadedExisting ?? (await this.getParameterById(tenantId, parameterId));
     if (!existing) {
       throw new AppError("Parameter not found", HTTP_STATUS.NOT_FOUND, "PARAMETER_NOT_FOUND");
     }
@@ -772,16 +786,14 @@ export const catalogRepository = {
       [tenantId, testId]
     );
 
-    const sharing = await listOtherTestsSharingParameters(
-      tenantId,
-      testId,
-      (params.rows as Array<{ id: string }>).map((r) => r.id)
-    );
-    const parameters = [];
-    for (const row of params.rows) {
+    const paramIds = (params.rows as Array<{ id: string }>).map((r) => r.id);
+    const [sharing, rangesByParam] = await Promise.all([
+      listOtherTestsSharingParameters(tenantId, testId, paramIds),
+      this.listRangesForParameters(tenantId, paramIds)
+    ]);
+    const parameters = params.rows.map((row) => {
       const detail = mapParameterRow(row);
-      const ranges = await this.listRangesForParameter(tenantId, detail.id);
-      parameters.push({
+      return {
         id: detail.id,
         assignmentId: row.assignment_id as string,
         testId: row.test_id as string,
@@ -796,10 +808,10 @@ export const catalogRepository = {
         criticalHigh: detail.criticalHigh,
         methodology: detail.methodology,
         analyzerCode: detail.analyzerCode,
-        ranges,
+        ranges: rangesByParam.get(detail.id) ?? [],
         sharedWithTests: sharing.get(detail.id) ?? []
-      });
-    }
+      };
+    });
 
     return {
       test: mapTestRow(t),
@@ -831,8 +843,12 @@ export const catalogRepository = {
     // H11: Verify test belongs to tenant
     await assertTestOwned(tenantId, testId);
 
+    const derived = input.ranges?.length
+      ? deriveCriticalLimitsFromRanges(input.ranges, input.criticalLow ?? null, input.criticalHigh ?? null)
+      : { criticalLow: input.criticalLow ?? null, criticalHigh: input.criticalHigh ?? null };
+
     if (input.ranges?.length) {
-      validateRangesAndCriticals(input.ranges, input.criticalLow ?? null, input.criticalHigh ?? null);
+      validateRangesAndCriticals(input.ranges, derived.criticalLow, derived.criticalHigh);
     }
 
     // M4: `reuseExisting` starts from an existing definition (same name+unit in this lab). If that
@@ -869,7 +885,11 @@ export const catalogRepository = {
     });
 
     if (!parameter) {
-      parameter = await this.createParameter(tenantId, input);
+      parameter = await this.createParameter(tenantId, {
+        ...input,
+        criticalLow: derived.criticalLow,
+        criticalHigh: derived.criticalHigh
+      });
     }
 
     await this.assignParameterToTest(tenantId, {
@@ -914,21 +934,32 @@ export const catalogRepository = {
     if (!existing) {
       throw new AppError("Parameter not found", HTTP_STATUS.NOT_FOUND, "PARAMETER_NOT_FOUND");
     }
-    const nextCritLow =
+    const rawCritLow =
       input.parameter?.criticalLow !== undefined ? input.parameter.criticalLow : existing.criticalLow;
-    const nextCritHigh =
+    const rawCritHigh =
       input.parameter?.criticalHigh !== undefined ? input.parameter.criticalHigh : existing.criticalHigh;
 
+    const derived = input.ranges?.length
+      ? deriveCriticalLimitsFromRanges(input.ranges, rawCritLow, rawCritHigh)
+      : { criticalLow: rawCritLow, criticalHigh: rawCritHigh };
+
     if (input.ranges) {
-      validateRangesAndCriticals(input.ranges, nextCritLow, nextCritHigh);
+      validateRangesAndCriticals(input.ranges, derived.criticalLow, derived.criticalHigh);
     }
 
-    const updated = input.parameter
-      ? await this.updateParameter(tenantId, parameterId, input.parameter)
-      : existing;
+    const parameterPatch =
+      input.parameter || derived.criticalLow !== existing.criticalLow || derived.criticalHigh !== existing.criticalHigh
+        ? {
+            ...(input.parameter ?? {}),
+            criticalLow: derived.criticalLow,
+            criticalHigh: derived.criticalHigh
+          }
+        : undefined;
+
+    const updated = parameterPatch ? await this.updateParameter(tenantId, parameterId, parameterPatch, existing) : existing;
 
     if (input.ranges) {
-      await this.replaceRangesForParameter(tenantId, parameterId, input.ranges);
+      await this.replaceRangesForParameter(tenantId, parameterId, input.ranges, updated);
     }
     return updated;
   },
@@ -1014,26 +1045,33 @@ export const catalogRepository = {
     );
   },
 
-  async listRangesForParameter(tenantId: string, parameterId: string): Promise<ParameterNormalRangeRule[]> {
+  async listRangesForParameters(
+    tenantId: string,
+    parameterIds: string[]
+  ): Promise<Map<string, ParameterNormalRangeRule[]>> {
+    const out = new Map<string, ParameterNormalRangeRule[]>();
+    if (parameterIds.length === 0) return out;
     ensurePg();
     const result = await db.query(
-      `SELECT id, gender, age_min, age_max, age_min_days, age_max_days, normal_min, normal_max
+      `SELECT id, parameter_id, gender, age_min, age_max, age_min_days, age_max_days, normal_min, normal_max
        FROM parameter_normal_ranges
-       WHERE tenant_id = $1 AND parameter_id = $2
+       WHERE tenant_id = $1 AND parameter_id = ANY($2::uuid[])
        ORDER BY gender ASC, COALESCE(age_min_days, age_min * 365) ASC NULLS FIRST, COALESCE(age_max_days, age_max * 365) ASC NULLS LAST`,
-      [tenantId, parameterId]
+      [tenantId, parameterIds]
     );
-    return result.rows.map(
-      (r: {
-        id: string;
-        gender: string;
-        age_min: number | null;
-        age_max: number | null;
-        age_min_days: number | null;
-        age_max_days: number | null;
-        normal_min: string | number | null;
-        normal_max: string | number | null;
-      }) => ({
+    for (const r of result.rows as Array<{
+      id: string;
+      parameter_id: string;
+      gender: string;
+      age_min: number | null;
+      age_max: number | null;
+      age_min_days: number | null;
+      age_max_days: number | null;
+      normal_min: string | number | null;
+      normal_max: string | number | null;
+    }>) {
+      const list = out.get(r.parameter_id) ?? [];
+      list.push({
         id: r.id,
         gender: r.gender as ParameterNormalRangeRule["gender"],
         ageMin: r.age_min,
@@ -1042,19 +1080,28 @@ export const catalogRepository = {
         ageMaxDays: r.age_max_days,
         normalMin: r.normal_min == null ? null : Number(r.normal_min),
         normalMax: r.normal_max == null ? null : Number(r.normal_max)
-      })
-    );
+      });
+      out.set(r.parameter_id, list);
+    }
+    return out;
+  },
+
+  async listRangesForParameter(tenantId: string, parameterId: string): Promise<ParameterNormalRangeRule[]> {
+    const map = await this.listRangesForParameters(tenantId, [parameterId]);
+    return map.get(parameterId) ?? [];
   },
 
   async replaceRangesForParameter(
     tenantId: string,
     parameterId: string,
-    rules: Array<Omit<ParameterNormalRangeRule, "id">>
+    rules: Array<Omit<ParameterNormalRangeRule, "id">>,
+    preloadedParam?: ParameterDetail
   ): Promise<void> {
     ensurePg();
-    // H11: Verify parameter belongs to tenant
-    await assertParameterOwned(tenantId, parameterId);
-    const param = await this.getParameterById(tenantId, parameterId);
+    if (!preloadedParam) {
+      await assertParameterOwned(tenantId, parameterId);
+    }
+    const param = preloadedParam ?? (await this.getParameterById(tenantId, parameterId));
     // M1: Validate ranges & criticals
     validateRangesAndCriticals(rules, param?.criticalLow ?? null, param?.criticalHigh ?? null);
 
@@ -1064,30 +1111,35 @@ export const catalogRepository = {
         parameterId
       ]);
 
-      for (const rule of rules) {
-        const id = randomUUID();
-        const ageMinDays = toDays(rule.ageMin, rule.ageMinDays);
-        const ageMaxDays = toDays(rule.ageMax, rule.ageMaxDays);
-        const ageMinInt = rule.ageMin != null ? Math.floor(rule.ageMin) : null;
-        const ageMaxInt = rule.ageMax != null ? Math.ceil(rule.ageMax) : null;
-        await client.query(
-          `INSERT INTO parameter_normal_ranges
-           (id, tenant_id, parameter_id, gender, age_min, age_max, age_min_days, age_max_days, normal_min, normal_max)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-          [
-            id,
-            tenantId,
-            parameterId,
-            rule.gender,
-            ageMinInt,
-            ageMaxInt,
-            ageMinDays,
-            ageMaxDays,
-            rule.normalMin,
-            rule.normalMax
-          ]
+      if (rules.length === 0) return;
+
+      const values: unknown[] = [];
+      const tuples: string[] = [];
+      rules.forEach((rule, idx) => {
+        const base = idx * 10;
+        tuples.push(
+          `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7},$${base + 8},$${base + 9},$${base + 10})`
         );
-      }
+        values.push(
+          randomUUID(),
+          tenantId,
+          parameterId,
+          rule.gender,
+          rule.ageMin != null ? Math.floor(rule.ageMin) : null,
+          rule.ageMax != null ? Math.ceil(rule.ageMax) : null,
+          toDays(rule.ageMin, rule.ageMinDays),
+          toDays(rule.ageMax, rule.ageMaxDays),
+          rule.normalMin,
+          rule.normalMax
+        );
+      });
+
+      await client.query(
+        `INSERT INTO parameter_normal_ranges
+         (id, tenant_id, parameter_id, gender, age_min, age_max, age_min_days, age_max_days, normal_min, normal_max)
+         VALUES ${tuples.join(",")}`,
+        values
+      );
     });
   }
 };

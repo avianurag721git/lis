@@ -12,6 +12,7 @@ import {
 import { ReportLayoutEditor } from "../modules/tenant/ReportLayoutEditor";
 import { ReportLivePreview } from "../modules/tenant/ReportLivePreview";
 import { useTenant } from "../modules/tenant/tenant.context";
+import { formatDateTime } from "../utils/dateFormat";
 import { defaultBranding, type ReportLayoutConfig } from "../modules/tenant/tenant.types";
 import { catalogApi } from "../modules/catalog/catalog.service";
 import { ONBOARDING_QUERY_KEY } from "../modules/tenant/onboarding.service";
@@ -256,7 +257,7 @@ export const ReportTemplatesPage = (): JSX.Element => {
         </div>
       )}
 
-      <div className="grid gap-6 xl:grid-cols-[320px_1fr]">
+      <div className="grid gap-6 xl:grid-cols-[320px_minmax(0,1fr)]">
         <aside className="space-y-4">
           <form onSubmit={onCreate} className="rounded-xl border border-border bg-card p-4 shadow-sm space-y-3" aria-labelledby="new-template-title">
             <h2 id="new-template-title" className="text-sm font-semibold flex items-center gap-2">
@@ -361,7 +362,7 @@ export const ReportTemplatesPage = (): JSX.Element => {
             Select a template to edit it, or create a new one.
           </div>
         ) : (
-          <div className="space-y-4" data-testid="template-editor">
+          <div className="min-w-0 space-y-4" data-testid="template-editor">
             <div className="rounded-xl border border-border bg-card p-4 shadow-sm space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-base font-semibold flex items-center gap-2">
@@ -484,10 +485,10 @@ export const ReportTemplatesPage = (): JSX.Element => {
               </fieldset>
             </div>
 
-            <div className="grid gap-4 2xl:grid-cols-[1fr_minmax(380px,0.9fr)]">
-              <div className="rounded-xl border border-border bg-card p-4 shadow-sm space-y-3">
+            <div className="grid gap-4 2xl:grid-cols-[minmax(0,1fr)_minmax(360px,0.9fr)]">
+              <div className="min-w-0 rounded-xl border border-border bg-card p-4 shadow-sm space-y-3">
                 <h3 className="text-sm font-semibold">Layout — editing version {selected.currentVersion + 1}</h3>
-                <fieldset disabled={archived} className="space-y-3">
+                <fieldset disabled={archived} className="min-w-0 space-y-3">
                   <label className="block space-y-1">
                     <span className="text-xs font-medium text-muted-foreground">Report style</span>
                     <select className={inputCls} value={draft.reportMode} onChange={(e) => setDraft({ ...draft, reportMode: e.target.value as ReportMode })} data-testid="template-mode">
@@ -568,7 +569,7 @@ export const ReportTemplatesPage = (): JSX.Element => {
                           <strong>v{v.version}</strong>
                           {v.version === selected.currentVersion ? " (current)" : ""} — {v.changeNote || "—"}
                           <span className="block text-xs text-muted-foreground">
-                            {new Date(v.createdAt).toLocaleString()}
+                            {formatDateTime(v.createdAt)}
                             {v.createdByName ? ` · ${v.createdByName}` : ""} · {v.reportMode === "DETAILED" ? "Detailed" : "Standard"}
                           </span>
                         </span>

@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronUp, FileText, Plus, Search } from "lucide-react";
+import { sanitizeMobileInput } from "../../utils/phone";
 import { CatalogTest, ordersApi } from "../orders/orders.service";
 import {
   billingApi,
@@ -813,8 +814,12 @@ export const CashierBillingDesk = (): JSX.Element => {
                   <input
                     className="form-control"
                     value={patientPhone}
-                    onChange={(e) => setPatientPhone(e.target.value)}
-                    placeholder="Mobile"
+                    onChange={(e) => setPatientPhone(sanitizeMobileInput(e.target.value))}
+                    inputMode="numeric"
+                    minLength={10}
+                    maxLength={10}
+                    pattern="\d{10}"
+                    placeholder="10-digit mobile"
                   />
                 </label>
               </div>

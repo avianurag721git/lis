@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { FileText, ShieldCheck } from "lucide-react";
 import { env } from "../utils/env";
+import { formatDateTime } from "../utils/dateFormat";
 
 type LinkMeta = {
   orderNumber: string;
@@ -118,7 +119,7 @@ export const ReportViewPage = (): JSX.Element => {
               Download NABL PDF report
             </a>
             <p className="text-xs text-muted mt-3">
-              This download link expires at {new Date(unlocked.expiresAt).toLocaleTimeString()}.
+              This download link expires at {formatDateTime(unlocked.expiresAt)}.
             </p>
           </>
         ) : null}

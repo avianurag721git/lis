@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { getAuditLogs } from "../modules/audit/audit.service";
 import { AuditAction, AuditLog } from "../modules/audit/audit.types";
+import { formatDateTime } from "../utils/dateFormat";
 
 const ACTIONS: AuditAction[] = [
   "CREATE",
@@ -145,7 +146,7 @@ export const AuditLogsPage = (): JSX.Element => {
             ) : (
               items.map((log) => (
                 <tr key={log.id}>
-                  <td>{new Date(log.timestamp).toLocaleString()}</td>
+                  <td>{formatDateTime(log.timestamp)}</td>
                   <td>{log.action}</td>
                   <td>{log.entity}</td>
                   <td>{formatUser(log)}</td>

@@ -11,6 +11,7 @@ import {
 import { ONBOARDING_QUERY_KEY } from "../../modules/tenant/onboarding.service";
 import { apiErrorMessage } from "../b2b/walletTopup";
 import { formatRupees, parseRupeesToMinor } from "../../utils/money";
+import { formatDateTime } from "../../utils/dateFormat";
 
 const PAGE_SIZE = 20;
 
@@ -470,7 +471,7 @@ export const CatalogTestsManager = ({ departments }: { departments: Department[]
                 <tbody className="divide-y divide-border">
                   {(history.data ?? []).map((h: PriceHistoryEntry) => (
                     <tr key={h.id}>
-                      <td className="py-1 text-xs">{new Date(h.changedAt).toLocaleString()}</td>
+                      <td className="py-1 text-xs">{formatDateTime(h.changedAt)}</td>
                       <td className="py-1">{rupees(h.oldPriceMinor)}</td>
                       <td className="py-1">{rupees(h.newPriceMinor)}</td>
                       <td className="py-1 text-xs">{h.changedByName ?? "—"}</td>

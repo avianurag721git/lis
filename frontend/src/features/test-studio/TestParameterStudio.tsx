@@ -137,6 +137,12 @@ export const TestParameterStudio = (): JSX.Element => {
   useEffect(() => {
     if (!selectedParam) return;
     setApplyToAllTests(false);
+    const mins = selectedParam.ranges.map((r) => r.normalMin).filter((v): v is number => v != null);
+    const maxes = selectedParam.ranges.map((r) => r.normalMax).filter((v): v is number => v != null);
+    const fallbackLow = mins.length > 0 ? Math.min(...mins) : null;
+    const fallbackHigh = maxes.length > 0 ? Math.max(...maxes) : null;
+    const critLow = selectedParam.criticalLow ?? fallbackLow;
+    const critHigh = selectedParam.criticalHigh ?? fallbackHigh;
     setDraft({
       name: selectedParam.name,
       unit: selectedParam.unit ?? "",
@@ -144,8 +150,8 @@ export const TestParameterStudio = (): JSX.Element => {
       formula: selectedParam.formula ?? "",
       formulaAlias: selectedParam.formulaAlias ?? aliasFromName(selectedParam.name),
       dropdownOptions: (selectedParam.dropdownOptions ?? []).join(", "),
-      criticalLow: selectedParam.criticalLow != null ? String(selectedParam.criticalLow) : "",
-      criticalHigh: selectedParam.criticalHigh != null ? String(selectedParam.criticalHigh) : "",
+      criticalLow: critLow != null ? String(critLow) : "",
+      criticalHigh: critHigh != null ? String(critHigh) : "",
       methodology: selectedParam.methodology ?? "",
       analyzerCode: selectedParam.analyzerCode ?? ""
     });
@@ -161,6 +167,16 @@ export const TestParameterStudio = (): JSX.Element => {
         : [emptyRule()]
     );
   }, [selectedParam]);
+
+  const derivedLow = useMemo(() => {
+    const mins = rules.map((r) => r.normalMin).filter((v): v is number => v != null && Number.isFinite(v));
+    return mins.length > 0 ? Math.min(...mins) : null;
+  }, [rules]);
+
+  const derivedHigh = useMemo(() => {
+    const maxes = rules.map((r) => r.normalMax).filter((v): v is number => v != null && Number.isFinite(v));
+    return maxes.length > 0 ? Math.max(...maxes) : null;
+  }, [rules]);
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -180,8 +196,8 @@ export const TestParameterStudio = (): JSX.Element => {
                   .map((s) => s.trim())
                   .filter(Boolean)
               : [],
-          criticalLow: draft.criticalLow.trim() ? Number(draft.criticalLow) : null,
-          criticalHigh: draft.criticalHigh.trim() ? Number(draft.criticalHigh) : null,
+          criticalLow: draft.criticalLow.trim() ? Number(draft.criticalLow) : derivedLow,
+          criticalHigh: draft.criticalHigh.trim() ? Number(draft.criticalHigh) : derivedHigh,
           methodology: draft.methodology.trim() || null,
           analyzerCode: draft.analyzerCode.trim() || null
         },
@@ -218,8 +234,8 @@ export const TestParameterStudio = (): JSX.Element => {
                 .map((s) => s.trim())
                 .filter(Boolean)
             : [],
-        criticalLow: draft.criticalLow.trim() ? Number(draft.criticalLow) : null,
-        criticalHigh: draft.criticalHigh.trim() ? Number(draft.criticalHigh) : null,
+        criticalLow: draft.criticalLow.trim() ? Number(draft.criticalLow) : derivedLow,
+        criticalHigh: draft.criticalHigh.trim() ? Number(draft.criticalHigh) : derivedHigh,
         methodology: draft.methodology.trim() || null,
         analyzerCode: draft.analyzerCode.trim() || null,
         ranges: rules
@@ -481,6 +497,7 @@ export const TestParameterStudio = (): JSX.Element => {
                 type="number"
                 step="any"
                 className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                placeholder={derivedLow != null ? `${derivedLow} (auto from normal min)` : "Auto from normal min"}
                 value={draft.criticalLow}
                 onChange={(e) => setDraft((d) => ({ ...d, criticalLow: e.target.value }))}
               />
@@ -491,6 +508,7 @@ export const TestParameterStudio = (): JSX.Element => {
                 type="number"
                 step="any"
                 className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                placeholder={derivedHigh != null ? `${derivedHigh} (auto from normal max)` : "Auto from normal max"}
                 value={draft.criticalHigh}
                 onChange={(e) => setDraft((d) => ({ ...d, criticalHigh: e.target.value }))}
               />

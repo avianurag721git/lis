@@ -6,6 +6,7 @@ import { b2bApi, B2BFranchisee } from "../b2b/b2b.service";
 import { WalletTopupModal } from "../b2b/WalletTopupModal";
 import { money } from "./dashboard.service";
 import { useDashboardRealtime } from "./useDashboardRealtime";
+import { formatDateTime } from "../../utils/dateFormat";
 
 export const B2BFranchiseeDashboard = (): JSX.Element => {
   const qc = useQueryClient();
@@ -148,7 +149,7 @@ export const B2BFranchiseeDashboard = (): JSX.Element => {
                         <td>{tx.type}</td>
                         <td>{money(tx.amountMinor)}</td>
                         <td>{money(tx.balanceAfterMinor)}</td>
-                        <td>{new Date(tx.createdAt).toLocaleString()}</td>
+                        <td>{formatDateTime(tx.createdAt)}</td>
                       </tr>
                     ))}
                   </tbody>

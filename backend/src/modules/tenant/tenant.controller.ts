@@ -9,6 +9,7 @@ import { tenantService } from "./tenant.service";
 import { normalizeRole } from "../auth/permissions";
 import type { SaasTenantRow } from "../saas/saas.types";
 import { isValidGstin } from "./gstin";
+import { uploadImageToFreeHost } from "../../common/storage/imageUpload";
 
 const AUDITED_BRANDING_FIELDS = [
   "nablRegNo",
@@ -229,6 +230,19 @@ export const updateTenantConfig = async (req: Request, res: Response, next: Next
 
     const payload = await saasContextService.buildTenantConfigResponse(req.tenantId);
     res.status(HTTP_STATUS.OK).json(payload);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const uploadTenantLogo = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    if (!req.tenantId) {
+      throw new AppError("Tenant context missing", HTTP_STATUS.BAD_REQUEST, "TENANT_REQUIRED");
+    }
+    const { dataUrl, filename } = req.body as { dataUrl: string; filename?: string };
+    const result = await uploadImageToFreeHost(dataUrl, filename);
+    res.status(HTTP_STATUS.OK).json(result);
   } catch (error) {
     next(error);
   }

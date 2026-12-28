@@ -355,17 +355,20 @@ const enrichAndPersistEntries = async (input: {
       }
     }
 
-    // C3 + L1 + M6: Critical flags ONLY from configured criticalLow/criticalHigh (inclusive <= / >=), preserving direction
+    // Critical flags: use configured criticalLow/criticalHigh, falling back to reference low/high limits.
+    // Anything strictly below low is CRITICAL LOW; anything strictly above high is CRITICAL HIGH.
+    const effectiveCritLow = p.criticalLow ?? referenceMin;
+    const effectiveCritHigh = p.criticalHigh ?? referenceMax;
     let isCritical = false;
     let criticalDirection: "LOW" | "HIGH" | null = null;
     if (numeric != null) {
-      if (p.criticalLow != null && numeric <= p.criticalLow) {
+      if (effectiveCritLow != null && numeric < effectiveCritLow) {
         isCritical = true;
         isAbnormal = true;
         flag = "CRITICAL";
         criticalDirection = "LOW";
       }
-      if (p.criticalHigh != null && numeric >= p.criticalHigh) {
+      if (effectiveCritHigh != null && numeric > effectiveCritHigh) {
         isCritical = true;
         isAbnormal = true;
         flag = "CRITICAL";

@@ -10,6 +10,7 @@ import {
   Users
 } from "lucide-react";
 import { saasAdminApi, GlobalUserRow } from "./saasAdmin.service";
+import { formatDate } from "../../utils/dateFormat";
 
 const ROLE_BADGE_STYLES: Record<string, string> = {
   SUPER_ADMIN: "bg-purple-500/15 text-purple-400 border-purple-500/30",
@@ -207,7 +208,7 @@ export const GlobalUsersTable = (): JSX.Element => {
                         </span>
                       </td>
                       <td className="px-4 py-3 text-muted-foreground">
-                        {u.createdAt ? new Date(u.createdAt).toLocaleDateString() : "—"}
+                        {u.createdAt ? formatDate(u.createdAt) : "—"}
                       </td>
                     </tr>
                   );

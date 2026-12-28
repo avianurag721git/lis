@@ -25,5 +25,19 @@ export const tenantConfigApi = {
   async update(payload: UpdateTenantConfigInput): Promise<TenantBootstrapResponse> {
     const { data } = await httpClient.put<TenantBootstrapResponse>("/tenants/config", payload);
     return data;
+  },
+
+  async uploadLogo(file: File): Promise<{ url: string; provider: string }> {
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result ?? ""));
+      reader.onerror = () => reject(new Error("Could not read image file"));
+      reader.readAsDataURL(file);
+    });
+    const { data } = await httpClient.post<{ url: string; provider: string }>("/tenants/logo-upload", {
+      dataUrl,
+      filename: file.name
+    });
+    return data;
   }
 };

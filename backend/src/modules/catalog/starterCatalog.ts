@@ -53,7 +53,7 @@ export const STARTER_CATALOG: readonly StarterTest[] = [
     parameters: [{ name: "Glucose (Fasting)", unit: "mg/dL", ranges: all(70, 99) }]
   },
   {
-    department: "Liver Function Test (LFT)",
+    department: "Biochemistry",
     name: "LFT Panel",
     code: "LFT",
     sampleType: "BLOOD",
@@ -67,7 +67,7 @@ export const STARTER_CATALOG: readonly StarterTest[] = [
     ]
   },
   {
-    department: "Kidney Function Test (KFT)",
+    department: "Biochemistry",
     name: "KFT Panel",
     code: "KFT",
     sampleType: "BLOOD",
@@ -78,7 +78,7 @@ export const STARTER_CATALOG: readonly StarterTest[] = [
     ]
   },
   {
-    department: "Lipid Profile",
+    department: "Biochemistry",
     name: "Lipid Profile",
     code: "LIPID",
     sampleType: "BLOOD",
@@ -91,7 +91,7 @@ export const STARTER_CATALOG: readonly StarterTest[] = [
     ]
   },
   {
-    department: "Thyroid Profile",
+    department: "Biochemistry",
     name: "Thyroid Profile",
     code: "THY",
     sampleType: "BLOOD",
@@ -99,7 +99,7 @@ export const STARTER_CATALOG: readonly StarterTest[] = [
     parameters: [{ name: "TSH", unit: "uIU/mL", ranges: all(0.4, 4.0) }]
   },
   {
-    department: "Electrolytes",
+    department: "Biochemistry",
     name: "Electrolytes",
     code: "EL",
     sampleType: "BLOOD",
@@ -172,7 +172,11 @@ export const installStarterCatalog = async (tenantId: string): Promise<StarterIn
       spec.parameters.forEach((param, idx) => {
         // Each installed test owns its parameters; nothing is shared with tests the lab built itself.
         const parameterId = randomUUID();
-        parameters.push([parameterId, tenantId, param.name, param.unit, "NUMERIC"]);
+        const mins = param.ranges.map((r) => r.normalMin).filter((v): v is number => v != null);
+        const maxes = param.ranges.map((r) => r.normalMax).filter((v): v is number => v != null);
+        const critLow = mins.length > 0 ? Math.min(...mins) : null;
+        const critHigh = maxes.length > 0 ? Math.max(...maxes) : null;
+        parameters.push([parameterId, tenantId, param.name, param.unit, "NUMERIC", critLow, critHigh]);
         assignments.push([randomUUID(), tenantId, testId, parameterId, (idx + 1) * 10]);
         result.parametersCreated += 1;
         for (const range of param.ranges) {
@@ -197,7 +201,11 @@ export const installStarterCatalog = async (tenantId: string): Promise<StarterIn
       `INSERT INTO tests (id, tenant_id, department_id, name, code, price_minor, sample_type, tube_color, is_active)`,
       tests
     );
-    await insertRows(client, `INSERT INTO parameters (id, tenant_id, name, unit, value_type)`, parameters);
+    await insertRows(
+      client,
+      `INSERT INTO parameters (id, tenant_id, name, unit, value_type, critical_low, critical_high)`,
+      parameters
+    );
     await insertRows(
       client,
       `INSERT INTO test_parameter_assignments (id, tenant_id, test_id, parameter_id, sort_index)`,

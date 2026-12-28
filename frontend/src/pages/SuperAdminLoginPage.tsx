@@ -4,7 +4,7 @@
  * Uses /platform-auth/login — no tenant picker needed.
  */
 import { FormEvent, useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import axios from "axios";
 import { motion, useReducedMotion } from "framer-motion";
 import { Eye, EyeOff, Loader2, Shield } from "lucide-react";
@@ -122,16 +122,14 @@ export const SuperAdminLoginPage = (): JSX.Element => {
           </div>
 
           <p className="login-brand__kicker">Platform Administration</p>
-          <h1 className="login-brand__headline">
-            SuperAdmin
-            <br />
-            <span className="login-brand__headline-accent">Portal</span>
+          <h1 className="login-brand__title">
+            SuperAdmin Portal
           </h1>
-          <p className="login-brand__sub">
+          <p className="login-brand__lede">
             Manage tenants, subscriptions, global users, and system health across all connected laboratory facilities.
           </p>
 
-          <ul className="mt-8 space-y-2.5 text-sm text-slate-300" aria-label="Portal capabilities">
+          <ul className="mt-6 space-y-2 text-sm text-slate-300" aria-label="Portal capabilities">
             {[
               "Multi-tenant provisioning & lifecycle",
               "Subscription & MRR management",
@@ -139,7 +137,7 @@ export const SuperAdminLoginPage = (): JSX.Element => {
               "System health & background ops"
             ].map((item) => (
               <li key={item} className="flex items-center gap-2">
-                <span className="h-1.5 w-1.5 rounded-full bg-primary shrink-0" />
+                <span className="h-1.5 w-1.5 rounded-full bg-teal-400 shrink-0" />
                 {item}
               </li>
             ))}
@@ -148,99 +146,102 @@ export const SuperAdminLoginPage = (): JSX.Element => {
       </section>
 
       {/* Right login panel */}
-      <section className="login-form-panel" aria-label="Sign in">
-        <motion.div className="login-form-card" {...fadeUp(0.15)}>
-          <div className="mb-6">
-            <div className="flex items-center gap-2 mb-1">
-              <Shield className="h-4 w-4 text-primary" />
-              <span className="text-xs font-semibold text-primary uppercase tracking-wider">
-                Platform Admin
-              </span>
+      <section className="login-panel" aria-label="Sign in">
+        <motion.form
+          className="login-card"
+          onSubmit={(e) => void handleSubmit(e)}
+          aria-busy={submitting}
+          initial={reduceMotion ? false : { opacity: 0, y: 28 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.65, delay: 0.12, ease: brandEase }}
+          noValidate
+        >
+          <motion.div className="login-card__header" {...fadeUp(0.18)}>
+            <div className="flex items-center gap-2 mb-2 text-xs font-semibold uppercase tracking-wider text-teal-600 dark:text-teal-400">
+              <Shield className="h-4 w-4" />
+              <span>Platform Admin</span>
             </div>
-            <h2 className="text-xl font-bold text-foreground">Sign in to Admin Portal</h2>
-            <p className="text-sm text-muted-foreground mt-1">
+            <h2 className="login-card__title">Sign in to Admin Portal</h2>
+            <p className="login-card__hint">
               Restricted access — platform administrators only.
             </p>
-          </div>
+          </motion.div>
 
-          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4" noValidate>
-            <div>
-              <label htmlFor="sa-email" className="label">
-                Administrator email
-              </label>
+          {error ? (
+            <motion.p className="login-error-banner" role="alert" {...fadeUp(0)}>
+              {error}
+            </motion.p>
+          ) : null}
+
+          <motion.div className="login-field-group" {...fadeUp(0.26)}>
+            <label htmlFor="sa-email">Administrator email</label>
+            <input
+              id="sa-email"
+              type="email"
+              autoComplete="username"
+              className="login-field"
+              placeholder="admin@lis.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+              disabled={submitting}
+            />
+          </motion.div>
+
+          <motion.div className="login-field-group" {...fadeUp(0.34)}>
+            <label htmlFor="sa-password">Password</label>
+            <div className="relative">
               <input
-                id="sa-email"
-                type="email"
-                autoComplete="username"
-                className="input"
-                placeholder="superadmin@platform.local"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                id="sa-password"
+                type={showPassword ? "text" : "password"}
+                autoComplete="current-password"
+                className="login-field pr-11"
+                placeholder="••••••••••••"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
                 required
                 disabled={submitting}
               />
+              <button
+                type="button"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                tabIndex={-1}
+              >
+                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
             </div>
+          </motion.div>
 
-            <div>
-              <label htmlFor="sa-password" className="label">
-                Password
-              </label>
-              <div className="relative">
-                <input
-                  id="sa-password"
-                  type={showPassword ? "text" : "password"}
-                  autoComplete="current-password"
-                  className="input pr-10"
-                  placeholder="••••••••••••"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  disabled={submitting}
-                />
-                <button
-                  type="button"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                  onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                  tabIndex={-1}
-                >
-                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
-              </div>
-            </div>
-
-            {error ? (
-              <p className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive" role="alert">
-                {error}
-              </p>
-            ) : null}
-
+          <motion.div {...fadeUp(0.42)}>
             <button
               type="submit"
-              className="btn btn--primary w-full"
+              className="login-submit"
               disabled={submitting || !email || !password}
+              aria-busy={submitting}
             >
-              {submitting ? (
-                <>
-                  <Loader2 size={15} className="spin mr-2" aria-hidden />
-                  Signing in…
-                </>
-              ) : (
-                <>
-                  <Shield size={15} className="mr-2" aria-hidden />
-                  Sign in to Platform Admin
-                </>
-              )}
+              <span className="inline-flex items-center justify-center gap-2">
+                {submitting ? (
+                  <>
+                    <Loader2 size={16} className="spin" aria-hidden />
+                    <span>Signing in…</span>
+                  </>
+                ) : (
+                  <>
+                    <Shield size={16} aria-hidden />
+                    <span>Sign in to Platform Admin</span>
+                  </>
+                )}
+              </span>
             </button>
-          </form>
+          </motion.div>
 
-          <p className="mt-6 text-center text-xs text-muted-foreground">
+          <p className="login-card__hint mt-6 text-center text-sm">
             Are you a lab user?{" "}
-            <a href="/login" className="text-primary hover:underline font-medium">
-              Go to lab login
-            </a>
+            <Link to="/login">Go to lab login</Link>
           </p>
-        </motion.div>
+        </motion.form>
       </section>
     </div>
   );

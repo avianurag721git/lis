@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Socket } from "socket.io-client";
 import { CheckCheck, FileText, Filter, RotateCcw, TriangleAlert } from "lucide-react";
 import { Modal } from "../../components/Modal";
+import { ImageUploadField } from "../../components/ImageUploadField";
 import { useTenant } from "../../modules/tenant/tenant.context";
 import { connectRealtime, PathologistQueueItem, pathologistApi } from "./pathologist.service";
 import { AiCoPathologistWidget } from "./AiCoPathologistWidget";
@@ -218,10 +219,16 @@ export const PathologistReviewQueue = (): JSX.Element => {
             Medical license (MCI / DMC)
             <input value={profileLicense} onChange={(e) => setProfileLicense(e.target.value)} required />
           </label>
-          <label className="form-label">
-            Signature image URL
-            <input value={profileSig} onChange={(e) => setProfileSig(e.target.value)} placeholder="https://…" />
-          </label>
+          <ImageUploadField
+            id="pathologist-signature-upload"
+            label="Signature image (PNG / JPG / WebP)"
+            alt="Digital signature preview"
+            value={profileSig}
+            onChange={setProfileSig}
+            onUpload={(file) => pathologistApi.uploadSignature(file)}
+            emptyLabel="Choose signature image"
+            replaceLabel="Replace signature image"
+          />
         </div>
         <button type="submit" style={{ marginTop: 8 }} disabled={saveProfileMutation.isPending}>
           {saveProfileMutation.isPending ? "Saving…" : "Save profile"}

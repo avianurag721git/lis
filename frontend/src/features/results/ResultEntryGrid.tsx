@@ -62,12 +62,14 @@ const computeLiveFlag = (
     isAbnormal = true;
     flag = "H";
   }
-  if (e.criticalLow != null && num <= e.criticalLow) {
+  const effectiveCritLow = e.criticalLow ?? e.referenceMin;
+  const effectiveCritHigh = e.criticalHigh ?? e.referenceMax;
+  if (effectiveCritLow != null && num < effectiveCritLow) {
     isAbnormal = true;
     isCritical = true;
     flag = "CRITICAL";
   }
-  if (e.criticalHigh != null && num >= e.criticalHigh) {
+  if (effectiveCritHigh != null && num > effectiveCritHigh) {
     isAbnormal = true;
     isCritical = true;
     flag = "CRITICAL";

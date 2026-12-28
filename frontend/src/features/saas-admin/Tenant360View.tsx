@@ -1,5 +1,6 @@
 import { FormEvent, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { formatDate } from "../../utils/dateFormat";
 import {
   Activity,
   AlertCircle,
@@ -598,7 +599,7 @@ export const Tenant360View = ({ tenantId, onClose }: Props): JSX.Element => {
                         </span>
                       </td>
                       <td className="px-4 py-3 text-muted-foreground">
-                        {u.createdAt ? new Date(u.createdAt).toLocaleDateString() : "—"}
+                        {u.createdAt ? formatDate(u.createdAt) : "—"}
                       </td>
                     </tr>
                   ))
@@ -649,7 +650,7 @@ export const Tenant360View = ({ tenantId, onClose }: Props): JSX.Element => {
                       <td className="px-4 py-3 text-muted-foreground font-mono">{p.phone || "—"}</td>
                       <td className="px-4 py-3 text-muted-foreground capitalize">{p.gender || "—"}</td>
                       <td className="px-4 py-3 text-muted-foreground">
-                        {p.createdAt ? new Date(p.createdAt).toLocaleDateString() : "—"}
+                        {p.createdAt ? formatDate(p.createdAt) : "—"}
                       </td>
                     </tr>
                   ))
@@ -718,7 +719,7 @@ export const Tenant360View = ({ tenantId, onClose }: Props): JSX.Element => {
                         </span>
                       </td>
                       <td className="px-4 py-3 text-muted-foreground">
-                        {o.createdAt ? new Date(o.createdAt).toLocaleDateString() : "—"}
+                        {o.createdAt ? formatDate(o.createdAt) : "—"}
                       </td>
                     </tr>
                   ))
@@ -782,13 +783,13 @@ export const Tenant360View = ({ tenantId, onClose }: Props): JSX.Element => {
                 <div>
                   <span className="text-muted-foreground block">Period Start</span>
                   <span className="text-foreground mt-0.5 block font-mono">
-                    {new Date(subscription.currentPeriodStart).toLocaleDateString()}
+                    {formatDate(subscription.currentPeriodStart)}
                   </span>
                 </div>
                 <div>
                   <span className="text-muted-foreground block">Renewal Date</span>
                   <span className="text-foreground mt-0.5 block font-mono">
-                    {new Date(subscription.currentPeriodEnd).toLocaleDateString()}
+                    {formatDate(subscription.currentPeriodEnd)}
                   </span>
                 </div>
               </div>

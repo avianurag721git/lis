@@ -13,11 +13,9 @@ import {
 } from "recharts";
 import { Activity, TrendingUp } from "lucide-react";
 import { longitudinalApi, LongitudinalParameterSeries } from "./longitudinal.service";
+import { formatDate } from "../../utils/dateFormat";
 
 const CHART_COLORS = ["#2563eb", "#dc2626", "#16a34a", "#9333ea", "#ea580c"];
-
-const formatDate = (iso: string): string =>
-  new Date(iso).toLocaleDateString(undefined, { month: "short", year: "numeric", day: "numeric" });
 
 type Props = {
   patientId: string;

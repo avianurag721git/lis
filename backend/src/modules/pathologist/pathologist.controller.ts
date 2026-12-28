@@ -2,6 +2,7 @@ import { NextFunction, Request, Response } from "express";
 import { AppError } from "../../common/errors/AppError";
 import { HTTP_STATUS } from "../../common/constants/httpStatus";
 import { pathologistService } from "./pathologist.service";
+import { uploadImageToFreeHost } from "../../common/storage/imageUpload";
 
 const ok = <T>(res: Response, data: T, status: number = HTTP_STATUS.OK): void => {
   res.status(status).json({ success: true, data });
@@ -90,6 +91,16 @@ export const putProfile = async (req: Request, res: Response, next: NextFunction
       digitalSignatureUrl: body.digitalSignatureUrl ?? null
     });
     ok(res, { profile });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const uploadSignatureImage = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const { dataUrl, filename } = req.body as { dataUrl: string; filename?: string };
+    const result = await uploadImageToFreeHost(dataUrl, filename);
+    ok(res, result);
   } catch (err) {
     next(err);
   }

@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { CheckCircle2, QrCode, Smartphone } from "lucide-react";
 import { isKioskProvisioned, kioskApi, QueueToken } from "./kiosk.service";
+import { sanitizeMobileInput } from "../../utils/phone";
 
 const money = (minor: number): string =>
   new Intl.NumberFormat(undefined, { style: "currency", currency: "INR" }).format(minor / 100);
@@ -111,8 +112,11 @@ export const BYODKioskPortal = (): JSX.Element => {
               <input
                 className="w-full rounded-xl bg-white/10 border border-white/20 px-4 py-3 text-lg"
                 value={mobile}
-                onChange={(e) => setMobile(e.target.value.replace(/\D/g, "").slice(0, 12))}
-                inputMode="tel"
+                onChange={(e) => setMobile(sanitizeMobileInput(e.target.value))}
+                inputMode="numeric"
+                minLength={10}
+                maxLength={10}
+                pattern="\d{10}"
                 required
                 placeholder="10-digit mobile"
               />

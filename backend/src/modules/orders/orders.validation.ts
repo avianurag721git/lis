@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { optionalMobile10Schema } from "../../common/validation/mobileSchema";
 
 export const bookOrderSchema = z.object({
   body: z.object({
@@ -6,8 +7,8 @@ export const bookOrderSchema = z.object({
     patient: z
       .object({
         name: z.string().trim().min(1).max(120).optional(),
-        mobile: z.string().trim().min(6).max(30).optional(),
-        phone: z.string().trim().min(6).max(30).optional(),
+        mobile: optionalMobile10Schema,
+        phone: optionalMobile10Schema,
         uhid: z.string().trim().min(1).max(40).optional(),
         gender: z.enum(["MALE", "FEMALE", "OTHER"]).optional().nullable(),
         dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
@@ -30,7 +31,7 @@ export const bookOrderSchema = z.object({
           quantity: z.number().int().min(1).max(20).optional()
         })
       )
-      .min(1)
+      .min(1, "Select at least one test or package")
   })
 });
 

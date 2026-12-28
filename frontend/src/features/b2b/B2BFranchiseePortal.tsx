@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { B2BFranchisee, B2BPriceRow, b2bApi } from "./b2b.service";
 import { WalletTopupModal } from "./WalletTopupModal";
 import { NumberField } from "../../components/NumberField";
+import { sanitizeMobileInput } from "../../utils/phone";
+import { formatDateTime } from "../../utils/dateFormat";
 
 const money = (minor: number): string =>
   new Intl.NumberFormat(undefined, { style: "currency", currency: "INR" }).format(minor / 100);
@@ -143,8 +145,16 @@ export const B2BFranchiseePortal = (): JSX.Element => {
             <input value={name} onChange={(e) => setName(e.target.value)} required />
           </label>
           <label className="form-label">
-            Phone
-            <input value={phone} onChange={(e) => setPhone(e.target.value)} />
+            Phone (10-digit mobile)
+            <input
+              value={phone}
+              onChange={(e) => setPhone(sanitizeMobileInput(e.target.value))}
+              inputMode="numeric"
+              minLength={10}
+              maxLength={10}
+              pattern="\d{10}"
+              placeholder="10-digit mobile"
+            />
           </label>
           <label className="form-label">
             Credit limit (paise)
@@ -295,7 +305,7 @@ export const B2BFranchiseePortal = (): JSX.Element => {
                   <tbody>
                     {(ledger?.transactions ?? wallet?.transactions ?? []).slice(0, 40).map((tx) => (
                       <tr key={tx.id}>
-                        <td>{new Date(tx.createdAt).toLocaleString()}</td>
+                        <td>{formatDateTime(tx.createdAt)}</td>
                         <td>{tx.type}</td>
                         <td>{money(tx.amountMinor)}</td>
                         <td>{money(tx.balanceAfterMinor)}</td>

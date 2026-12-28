@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowRight, Check, CreditCard, ExternalLink, Plus, ScanLine, Search, Tag, Truck, User, UserPlus, X } from "lucide-react";
 import { patientsApi, Patient } from "../../modules/patients/patients.service";
+import { sanitizeMobileInput } from "../../utils/phone";
 import {
   CatalogPackage,
   CatalogTest,
@@ -264,6 +265,7 @@ export const OrderBookingForm = (): JSX.Element => {
   );
 
   const addTest = (t: CatalogTest): void => {
+    setError("");
     setCart((prev) => {
       if (prev.some((x) => x.itemType === "TEST" && x.testId === t.id)) return prev;
       return [...prev, { key: `T-${t.id}`, itemType: "TEST", testId: t.id, name: t.name, priceMinor: t.priceMinor }];
@@ -271,6 +273,7 @@ export const OrderBookingForm = (): JSX.Element => {
   };
 
   const addPackage = (p: CatalogPackage): void => {
+    setError("");
     setCart((prev) => {
       if (prev.some((x) => x.itemType === "PACKAGE" && x.packageId === p.id)) return prev;
       return [...prev, { key: `P-${p.id}`, itemType: "PACKAGE", packageId: p.id, name: p.name, priceMinor: p.priceMinor }];
@@ -318,6 +321,10 @@ export const OrderBookingForm = (): JSX.Element => {
 
   const submit = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
+    if (cart.length === 0) {
+      setError("Please add at least one test or package to the cart before booking.");
+      return;
+    }
     setBusy(true);
     setError("");
     setStatus("");
@@ -589,7 +596,11 @@ export const OrderBookingForm = (): JSX.Element => {
                     <input
                       className="form-control"
                       value={newMobile}
-                      onChange={(e) => setNewMobile(e.target.value)}
+                      onChange={(e) => setNewMobile(sanitizeMobileInput(e.target.value))}
+                      inputMode="numeric"
+                      minLength={10}
+                      maxLength={10}
+                      pattern="\d{10}"
                       required={!patientId}
                       placeholder="10-digit mobile"
                     />

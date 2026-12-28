@@ -7,6 +7,7 @@ import {
   type ReferralDoctor
 } from "./referralDoctors.service";
 import { cn } from "../../lib/utils";
+import { sanitizeMobileInput } from "../../utils/phone";
 
 export type ReferralDoctorSelectProps = {
   value: ReferralDoctor | null;
@@ -36,6 +37,8 @@ export const ReferralDoctorSelect = ({
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const initializedRef = useRef(false);
+  const valueRef = useRef(value);
+  valueRef.current = value;
   const [quickName, setQuickName] = useState("");
   const [quickMobile, setQuickMobile] = useState("");
   const [quickClinic, setQuickClinic] = useState("");
@@ -47,7 +50,7 @@ export const ReferralDoctorSelect = ({
       try {
         const doctors = await referralDoctorsApi.frequent();
         setFrequent(doctors);
-        if (!initializedRef.current && !value) {
+        if (!initializedRef.current && !valueRef.current) {
           const self = doctors.find((d) => d.doctorCode === SELF_DOCTOR_CODE);
           if (self) onChange(self);
           initializedRef.current = true;
@@ -346,7 +349,11 @@ export const ReferralDoctorSelect = ({
             <input
               className="form-control"
               value={quickMobile}
-              onChange={(e) => setQuickMobile(e.target.value)}
+              onChange={(e) => setQuickMobile(sanitizeMobileInput(e.target.value))}
+              inputMode="numeric"
+              minLength={10}
+              maxLength={10}
+              pattern="\d{10}"
               placeholder="10-digit mobile"
             />
           </label>

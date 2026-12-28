@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { billingApi, CashierRefund, REFUND_METHODS, RefundMethod, RefundStatus } from "./billing.service";
 import { ordersApi } from "../orders/orders.service";
 import { apiErrorMessage } from "../b2b/walletTopup";
+import { formatDateTime } from "../../utils/dateFormat";
 
 const money = (minor: number): string =>
   new Intl.NumberFormat(undefined, { style: "currency", currency: "INR" }).format(minor / 100);
@@ -20,7 +21,7 @@ const STATUS_LABEL: Record<RefundStatus, string> = {
   REJECTED: "Rejected"
 };
 
-const when = (iso: string | null): string => (iso ? new Date(iso).toLocaleString() : "");
+const when = (iso: string | null): string => (iso ? formatDateTime(iso) : "");
 
 const invalidateBilling = async (qc: ReturnType<typeof useQueryClient>): Promise<void> => {
   await Promise.all([

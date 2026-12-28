@@ -13,6 +13,17 @@ export const createTenantSchema = z.object({
   })
 });
 
+export const uploadLogoSchema = z.object({
+  body: z.object({
+    dataUrl: z
+      .string()
+      .trim()
+      .max(3_000_000)
+      .regex(/^data:image\/(png|jpe?g|webp);base64,[A-Za-z0-9+/=]+$/, "Only PNG, JPG, or WebP images are supported"),
+    filename: z.string().trim().max(120).optional()
+  })
+});
+
 export const updateTenantConfigSchema = z.object({
   body: z.object({
     name: z.string().trim().min(2).max(120).optional(),

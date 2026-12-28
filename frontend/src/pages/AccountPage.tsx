@@ -4,6 +4,7 @@ import { formatRoleLabel } from "../utils/roleLabels";
 import { normalizeRole } from "../modules/auth/permissions";
 import { useAuth } from "../modules/auth/auth.context";
 import { httpClient } from "../services/http";
+import { formatDateTime } from "../utils/dateFormat";
 
 type MyReport = {
   orderId: string;
@@ -197,7 +198,7 @@ export const AccountPage = (): JSX.Element => {
                         {r.patientName}{" "}
                         <span className="text-muted">({r.patientCode})</span>
                       </td>
-                      <td>{r.orderedAt ? new Date(r.orderedAt).toLocaleString() : "—"}</td>
+                      <td>{r.orderedAt ? formatDateTime(r.orderedAt) : "—"}</td>
                       <td>
                         {r.viewUrl ? (
                           <a href={r.viewUrl}>Open report</a>

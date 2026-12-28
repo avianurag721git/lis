@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { optionalMobile10Schema } from "../../common/validation/mobileSchema";
 
 export const ageUnitSchema = z.enum(["DAYS", "MONTHS", "YEARS"]);
 
@@ -28,8 +29,8 @@ export const createPatientSchema = z.object({
     patientCode: z.string().trim().min(1).max(40).optional(),
     uhid: z.string().trim().min(1).max(40).optional(),
     name: z.string().trim().min(1).max(120).optional(),
-    phone: z.string().trim().min(6).max(30).optional().nullable(),
-    mobile: z.string().trim().min(6).max(30).optional().nullable(),
+    phone: optionalMobile10Schema,
+    mobile: optionalMobile10Schema,
     gender: gender.optional().nullable(),
     ...patientAgeBodyFields,
     nationalId: z.string().trim().min(4).max(40).optional().nullable(),
@@ -41,7 +42,7 @@ export const updatePatientSchema = z.object({
   body: z.object({
     patientCode: z.string().trim().min(1).max(40).optional(),
     name: z.string().trim().min(1).max(120).optional(),
-    phone: z.string().trim().min(6).max(30).optional().nullable(),
+    phone: optionalMobile10Schema,
     gender: gender.optional().nullable(),
     ...patientAgeBodyFields,
     nationalId: z.string().trim().min(4).max(40).optional().nullable(),

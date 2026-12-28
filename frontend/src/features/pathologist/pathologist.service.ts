@@ -1,5 +1,6 @@
 import type { Socket } from "socket.io-client";
 import { httpClient } from "../../services/http";
+import { uploadImageFile } from "../../utils/imageUpload";
 import { connectRealtime as connectSharedRealtime, requestedRealtimeTenant } from "../../services/realtime";
 
 export type DeltaCheck = {
@@ -88,6 +89,10 @@ export const pathologistApi = {
   }): Promise<PathologistProfile> {
     const { data } = await httpClient.put<ApiOk<{ profile: PathologistProfile }>>("/pathologist/profile", payload);
     return data.data.profile;
+  },
+
+  uploadSignature(file: File): Promise<{ url: string; provider: string }> {
+    return uploadImageFile("/pathologist/signature-upload", file);
   },
 
   /**
