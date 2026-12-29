@@ -113,8 +113,10 @@
   }
 
   .btn-ghost-premium {
-    @apply btn-premium text-foreground-muted hover:text-foreground
-      hover:bg-surface-elevated/80;
+    @apply btn-premium text-slate-700 dark:text-foreground-muted hover:text-foreground
+      border border-slate-300/80 dark:border-transparent
+      bg-slate-100/70 dark:bg-transparent
+      hover:bg-slate-200/80 dark:hover:bg-surface-elevated/80;
   }
 
   /* Nav links */

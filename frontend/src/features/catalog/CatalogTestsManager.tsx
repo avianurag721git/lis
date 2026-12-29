@@ -146,7 +146,7 @@ export const CatalogTestsManager = ({ departments }: { departments: Department[]
         </div>
         <button
           type="button"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-canvas-subtle/80 px-3 py-2 text-sm font-medium text-foreground shadow-sm hover:bg-canvas-subtle disabled:opacity-50"
           onClick={() => starter.mutate()}
           disabled={starter.isPending}
           data-testid="install-starter-catalog"
