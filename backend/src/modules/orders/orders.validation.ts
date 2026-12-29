@@ -18,6 +18,8 @@ export const bookOrderSchema = z.object({
       })
       .optional(),
     collectionType: z.enum(["WALK_IN", "HOME_COLLECTION", "B2B_FRANCHISEE"]),
+    collectionAddress: z.string().trim().min(5).max(400).optional().nullable(),
+    preferredCollectionTime: z.string().trim().max(40).optional().nullable(),
     franchiseeId: z.string().uuid().optional().nullable(),
     referredDoctor: z.string().trim().max(120).optional().nullable(),
     referralDoctorId: z.string().uuid().optional().nullable(),
@@ -32,6 +34,15 @@ export const bookOrderSchema = z.object({
         })
       )
       .min(1, "Select at least one test or package")
+  })
+});
+
+export const assignCollectorSchema = z.object({
+  params: z.object({ orderId: z.string().uuid() }),
+  body: z.object({
+    phlebotomistUserId: z.string().trim().min(1).max(80).nullable(),
+    preferredCollectionTime: z.string().trim().max(40).optional().nullable(),
+    collectionAddress: z.string().trim().min(5).max(400).optional().nullable()
   })
 });
 

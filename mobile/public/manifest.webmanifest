@@ -1,0 +1,11 @@
+{
+  "name": "DiagLab Mobile",
+  "short_name": "DiagLab",
+  "description": "Role-based lab app for collection, tracking, receiving, and report approval.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#07151c",
+  "theme_color": "#0f766e",
+  "icons": []
+}

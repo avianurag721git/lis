@@ -1,5 +1,6 @@
 import axios from "axios";
 import { env } from "../../utils/env";
+import { isNativeApp } from "../../utils/nativeApp";
 
 export type LoginTenantOption = {
   id: string;
@@ -17,7 +18,10 @@ export const fetchLoginTenants = async (): Promise<LoginTenantOption[]> => {
   const { data } = await axios.get<{ tenants: LoginTenantOption[] }>(url, {
     timeout: 12000,
     withCredentials: true,
-    headers: { Accept: "application/json" }
+    headers: {
+      Accept: "application/json",
+      ...(isNativeApp() ? { "x-diaglab-client": "native" } : {})
+    }
   });
   return data.tenants ?? [];
 };

@@ -1,5 +1,8 @@
 import { AlertTriangle, FlaskConical, Truck, UserRound } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { useDashboardRealtime, useLisQueries } from "./useDashboardRealtime";
+import { lisDashboardApi } from "./dashboard.service";
 import { formatDateTime } from "../../utils/dateFormat";
 
 const STAGE_LABELS: Record<string, string> = {
@@ -21,6 +24,11 @@ export const LabManagerOperationsDashboard = (): JSX.Element => {
   const stages = data?.stages ?? [];
   const alerts = data?.criticalAlerts ?? [];
   const phleb = data?.phlebotomists ?? [];
+  const overdue = useQuery({
+    queryKey: ["tat-overdue"],
+    queryFn: () => lisDashboardApi.tatOverdue(),
+    refetchInterval: 30_000
+  });
 
   return (
     <section className="page-shell dash-shell">
@@ -55,13 +63,54 @@ export const LabManagerOperationsDashboard = (): JSX.Element => {
                   {a.patientName} · {a.orderNumber}
                 </strong>
                 <span>
-                  {a.parameterName} = {a.value ?? "—"} · notify clinician
+                  {a.parameterName} = {a.value ?? "—"} ·{" "}
+                  <Link to="/pathologist">open pathologist queue</Link>
                 </span>
                 <span className="text-muted">{formatDateTime(a.flaggedAt)}</span>
               </li>
             ))}
           </ul>
         )}
+      </div>
+
+      <div className="card">
+        <h2 className="card-title">Overdue turnaround</h2>
+        <p className="text-muted">
+          Tests still open after the promised hours. Default SLA is {overdue.data?.slaHours ?? "—"} hours from collection.
+        </p>
+        {overdue.isLoading ? <p className="text-muted">Checking open tests…</p> : null}
+        {overdue.error ? <p className="status-error">Could not load the overdue list.</p> : null}
+        {(overdue.data?.orders.length ?? 0) === 0 && !overdue.isLoading && !overdue.error ? (
+          <p className="text-muted">No collected tests are past their turnaround time.</p>
+        ) : null}
+        {(overdue.data?.orders.length ?? 0) > 0 ? (
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Order</th>
+                  <th>Patient</th>
+                  <th>Test</th>
+                  <th>Hours open</th>
+                  <th>SLA</th>
+                </tr>
+              </thead>
+              <tbody>
+                {overdue.data?.orders.map((row) => (
+                  <tr key={`${row.orderId}-${row.testName}`}>
+                    <td>
+                      <Link to={`/lab-results?orderId=${row.orderId}`}>{row.orderNumber}</Link>
+                    </td>
+                    <td>{row.patientName}</td>
+                    <td>{row.testName}</td>
+                    <td>{row.hoursOpen}</td>
+                    <td>{row.slaHours}h</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
       </div>
 
       <div className="dash-charts">
@@ -90,7 +139,7 @@ export const LabManagerOperationsDashboard = (): JSX.Element => {
                   <tr key={p.userId}>
                     <td>
                       <UserRound size={14} style={{ marginRight: 4 }} />
-                      {p.userId.slice(0, 8)}…
+                      {p.name || p.userId}
                     </td>
                     <td>{p.activeCollections}</td>
                     <td>{p.lastCollectedAt ? formatDateTime(p.lastCollectedAt) : "—"}</td>

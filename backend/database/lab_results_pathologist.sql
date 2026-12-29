@@ -1,14 +1,18 @@
 -- Pathologist verification + NABL report artifacts
 
+-- Keep this list identical in lab_inventory_qc.sql and lab_pathologist_reject.sql: every file is
+-- re-applied to live data, so a shorter list here fails on rows that use a newer status.
 ALTER TABLE lab_results DROP CONSTRAINT IF EXISTS lab_results_status_check;
 ALTER TABLE lab_results ADD CONSTRAINT lab_results_status_check
   CHECK (status IN (
     'PENDING',
+    'PROCESSING',
     'DRAFT',
     'TECHNICIAN_APPROVED',
     'PATHOLOGIST_APPROVED',
     'PATHOLOGIST_VERIFIED',
-    'RERUN_REQUESTED'
+    'RERUN_REQUESTED',
+    'REJECTED'
   ));
 
 ALTER TABLE lab_results ADD COLUMN IF NOT EXISTS pathologist_user_id TEXT NULL;

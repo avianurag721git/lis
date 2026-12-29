@@ -147,10 +147,30 @@ export const logisticsService = {
   async listActiveTrips(tenantId: string): Promise<HomeCollectionTrip[]> {
     ensurePg();
     const result = await db.query(
-      `SELECT * FROM home_collection_trips WHERE tenant_id = $1 AND status = 'ACTIVE' ORDER BY started_at DESC`,
+      `SELECT t.*,
+              u.name AS phlebotomist_name,
+              o.order_number,
+              p.name AS patient_name
+         FROM home_collection_trips t
+         LEFT JOIN auth_users u ON u.id = t.phlebotomist_user_id
+         LEFT JOIN order_bookings o ON o.id = t.order_id
+         LEFT JOIN patients p ON p.id = o.patient_id
+        WHERE t.tenant_id = $1 AND t.status = 'ACTIVE'
+        ORDER BY t.started_at DESC`,
       [tenantId]
     );
-    return result.rows.map(mapTrip);
+    const staleBefore = Date.now() - 3 * 60 * 1000;
+    return result.rows.map((row) => {
+      const trip = mapTrip(row);
+      const last = trip.lastLocationAt ? new Date(trip.lastLocationAt).getTime() : 0;
+      return {
+        ...trip,
+        phlebotomistName: (row.phlebotomist_name as string | null) ?? null,
+        orderNumber: (row.order_number as string | null) ?? null,
+        patientName: (row.patient_name as string | null) ?? null,
+        locationStale: !last || last < staleBefore
+      };
+    });
   },
 
   async getTripByOrder(tenantId: string, orderId: string): Promise<HomeCollectionTrip | null> {

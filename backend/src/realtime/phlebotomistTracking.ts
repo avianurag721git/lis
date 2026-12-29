@@ -42,7 +42,7 @@ export const registerPhlebotomistTracking = (io: Server): void => {
 
     socket.on("join-trip-ops", (requestedTenantId: unknown) => {
       const user = getSocketUser(socket);
-      if (!user || !userHasAnyPermission(user, ["SAMPLE_COLLECT", "SAMPLE_RECEIVE"])) {
+      if (!user || !userHasAnyPermission(user, ["SAMPLE_COLLECT", "SAMPLE_RECEIVE", "ORDER_CREATE", "ANALYTICS_VIEW"])) {
         socket.emit("realtime:error", { code: "FORBIDDEN", event: "join-trip-ops" });
         return;
       }

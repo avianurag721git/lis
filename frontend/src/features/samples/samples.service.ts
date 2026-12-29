@@ -26,7 +26,7 @@ export const samplesApi = {
     return data.data;
   },
 
-  async collect(input: { sampleId?: string; barcode?: string }): Promise<SampleDto> {
+  async collect(input: { sampleId?: string; barcode?: string; phoneTail?: string }): Promise<SampleDto> {
     const { data } = await httpClient.post<ApiOk<{ sample: SampleDto }>>("/samples/collect", input);
     return data.data.sample;
   },
@@ -41,7 +41,7 @@ export const samplesApi = {
     return data.data.sample;
   },
 
-  async rapidScan(input: { barcode: string }): Promise<{
+  async rapidScan(input: { barcode: string; phoneTail?: string }): Promise<{
     sample: SampleDto;
     action: "COLLECTED" | "RECEIVED_AND_PROCESSING" | "ALREADY_IN_LAB";
     pipeline: import("../orders/orders.service").OrderPipelineStatus;

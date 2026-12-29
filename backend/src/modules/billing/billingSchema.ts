@@ -83,6 +83,11 @@ const IGNORABLE_PG_CODES = new Set(["42710", "42P07", "42701", "23505"]);
 
 let ensured: Promise<void> | null = null;
 
+/** Startup already applied (or verified) this DDL, so lazy callers must not repeat it. */
+export const markBillingSchemaEnsured = (): void => {
+  ensured = Promise.resolve();
+};
+
 export const ensureBillingSchema = (): Promise<void> => {
   if (!env.databaseUrl) return Promise.resolve();
   ensured ??= (async () => {

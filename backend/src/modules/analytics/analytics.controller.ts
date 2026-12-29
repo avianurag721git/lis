@@ -63,6 +63,15 @@ export const getTatMetrics = async (req: Request, res: Response, next: NextFunct
   }
 };
 
+export const getTatOverdue = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    if (!req.tenantId) throw new AppError("Tenant context missing", HTTP_STATUS.BAD_REQUEST, "TENANT_REQUIRED");
+    ok(res, await lisAnalyticsService.tatOverdue(req.tenantId));
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const getSampleRejections = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     if (!req.tenantId) throw new AppError("Tenant context missing", HTTP_STATUS.BAD_REQUEST, "TENANT_REQUIRED");

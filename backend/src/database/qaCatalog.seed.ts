@@ -140,6 +140,9 @@ const PACKAGE_NAME = "Master Health Checkup Package";
 const PACKAGE_CODE = "MHC";
 const PACKAGE_PRICE = 250000;
 
+/** Changes whenever the QA seed content does, so an edited seed is applied on the next boot. */
+export const QA_CATALOG_CONTENT = JSON.stringify([QA_TESTS, PACKAGE_NAME, PACKAGE_CODE, PACKAGE_PRICE]);
+
 export const seedQaCatalog = async (tenantId: string): Promise<{ testIds: Record<string, string> }> => {
   const testIds: Record<string, string> = {};
 
@@ -212,7 +215,7 @@ export const seedQaCatalog = async (tenantId: string): Promise<{ testIds: Record
       await client.query(
         `INSERT INTO test_parameter_assignments (id, tenant_id, test_id, parameter_id, sort_index)
          VALUES ($1,$2,$3,$4,$5)
-         ON CONFLICT (tenant_id, test_id, parameter_id) DO UPDATE SET sort_index = EXCLUDED.sort_index, updated_at = NOW()`,
+         ON CONFLICT (tenant_id, test_id, parameter_id) DO NOTHING`,
         [randomUUID(), tenantId, testId, parameterId, sortIndex]
       );
     };
@@ -233,7 +236,29 @@ export const seedQaCatalog = async (tenantId: string): Promise<{ testIds: Record
       const depId = await upsertDepartment(testSpec.department);
       const testId = await upsertTest(depId, testSpec);
       testIds[testSpec.code] = testId;
+      // A lab that already configured this test keeps its report panel. Re-seeding must not
+      // reattach obsolete QA parameters (RBC, HDL, Sodium (Na), and similar) after go-live alignment.
+      const assignedBefore = Number(
+        (
+          await client.query(
+            `SELECT COUNT(*)::int AS n FROM test_parameter_assignments WHERE tenant_id = $1 AND test_id = $2`,
+            [tenantId, testId]
+          )
+        ).rows[0]?.n ?? 0
+      );
       for (const param of testSpec.parameters) {
+        if (assignedBefore > 0) {
+          const alreadyAssigned = (
+            await client.query(
+              `SELECT 1 FROM parameters p
+               JOIN test_parameter_assignments a ON a.parameter_id = p.id AND a.tenant_id = p.tenant_id
+               WHERE p.tenant_id = $1 AND a.test_id = $2 AND p.name = $3
+               LIMIT 1`,
+              [tenantId, testId, param.name]
+            )
+          ).rows[0];
+          if (!alreadyAssigned) continue;
+        }
         const { id: paramId, created } = await upsertParameter(param, testId);
         await assignParameter(testId, paramId, param.sort);
         // Reference ranges are lab-owned once created; re-running the seed never overwrites them.

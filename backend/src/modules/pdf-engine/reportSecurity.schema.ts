@@ -41,6 +41,11 @@ CREATE TABLE IF NOT EXISTS patient_user_links (
 
 let ensured: Promise<void> | null = null;
 
+/** Startup already applied (or verified) this DDL, so lazy callers must not repeat it. */
+export const markReportSecuritySchemaEnsured = (): void => {
+  ensured = Promise.resolve();
+};
+
 export const ensureReportSecuritySchema = (): Promise<void> => {
   if (!env.databaseUrl) return Promise.resolve();
   if (!ensured) {

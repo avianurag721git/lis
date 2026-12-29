@@ -91,8 +91,10 @@ export const TestParameterStudio = (): JSX.Element => {
     criticalLow: "",
     criticalHigh: "",
     methodology: "",
-    analyzerCode: ""
+    analyzerCode: "",
+    referenceText: ""
   });
+  const [interpretation, setInterpretation] = useState("");
   const [rules, setRules] = useState<DraftRule[]>([emptyRule()]);
   const [applyToAllTests, setApplyToAllTests] = useState(false);
   const [formulaPreviewValues, setFormulaPreviewValues] = useState("");
@@ -132,6 +134,10 @@ export const TestParameterStudio = (): JSX.Element => {
     [studio, selectedParamId]
   );
 
+  useEffect(() => {
+    setInterpretation(studio?.test.interpretation ?? "");
+  }, [studio?.test.id, studio?.test.interpretation]);
+
   const sharedWithTests = selectedParam?.sharedWithTests ?? [];
 
   useEffect(() => {
@@ -153,7 +159,8 @@ export const TestParameterStudio = (): JSX.Element => {
       criticalLow: critLow != null ? String(critLow) : "",
       criticalHigh: critHigh != null ? String(critHigh) : "",
       methodology: selectedParam.methodology ?? "",
-      analyzerCode: selectedParam.analyzerCode ?? ""
+      analyzerCode: selectedParam.analyzerCode ?? "",
+      referenceText: selectedParam.referenceText ?? ""
     });
     setRules(
       selectedParam.ranges.length
@@ -199,7 +206,8 @@ export const TestParameterStudio = (): JSX.Element => {
           criticalLow: draft.criticalLow.trim() ? Number(draft.criticalLow) : derivedLow,
           criticalHigh: draft.criticalHigh.trim() ? Number(draft.criticalHigh) : derivedHigh,
           methodology: draft.methodology.trim() || null,
-          analyzerCode: draft.analyzerCode.trim() || null
+          analyzerCode: draft.analyzerCode.trim() || null,
+          referenceText: draft.referenceText.trim() || null
         },
         ranges: rules,
         testId,
@@ -238,6 +246,7 @@ export const TestParameterStudio = (): JSX.Element => {
         criticalHigh: draft.criticalHigh.trim() ? Number(draft.criticalHigh) : derivedHigh,
         methodology: draft.methodology.trim() || null,
         analyzerCode: draft.analyzerCode.trim() || null,
+        referenceText: draft.referenceText.trim() || null,
         ranges: rules
       });
     },
@@ -275,7 +284,8 @@ export const TestParameterStudio = (): JSX.Element => {
       criticalLow: "",
       criticalHigh: "",
       methodology: "",
-      analyzerCode: ""
+      analyzerCode: "",
+      referenceText: ""
     });
     setRules([emptyRule()]);
     setMsg("");
@@ -368,6 +378,35 @@ export const TestParameterStudio = (): JSX.Element => {
               </span>
             ) : null}
           </div>
+
+          {studio ? (
+            <label className="block space-y-1">
+              <span className="text-xs font-medium">Report interpretation</span>
+              <textarea
+                className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                rows={3}
+                maxLength={4000}
+                value={interpretation}
+                onChange={(e) => setInterpretation(e.target.value)}
+                placeholder="Printed after this test on the report"
+              />
+              <button
+                type="button"
+                className="text-xs text-primary"
+                onClick={() => {
+                  void catalogApi
+                    .updateTest(studio.test.id, { interpretation: interpretation.trim() || null })
+                    .then(async () => {
+                      setMsg("Interpretation saved.");
+                      await qc.invalidateQueries({ queryKey: ["test-studio", testId] });
+                    })
+                    .catch(() => setMsg("Could not save interpretation."));
+                }}
+              >
+                Save interpretation
+              </button>
+            </label>
+          ) : null}
 
           {selectedParamId && sharedWithTests.length > 0 ? (
             <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs space-y-2">
@@ -534,6 +573,18 @@ export const TestParameterStudio = (): JSX.Element => {
               How this lab obtains the result. Printed in the report&apos;s method column and kept with each verified
               result, so later changes do not alter issued reports.
             </span>
+          </label>
+
+          <label className="block space-y-1">
+            <span className="text-xs font-medium">Printed reference text</span>
+            <textarea
+              className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+              rows={3}
+              maxLength={2000}
+              value={draft.referenceText}
+              onChange={(e) => setDraft((d) => ({ ...d, referenceText: e.target.value }))}
+              placeholder="Optional multi-line interval, e.g. lipid risk bands or pregnancy ranges. Leave blank to print the numeric min-max."
+            />
           </label>
 
           <div className="space-y-2">

@@ -79,6 +79,7 @@ export type ReportTableConfig = {
   showMethodColumn: boolean; // Render 5th column: Analytical Method (e.g., GOD-POD, ISE, Jaffe)
   showDepartmentHeaders: boolean; // Group results under department headers (e.g. BIOCHEMISTRY)
   highlightAbnormal: boolean; // Bold and flag H / L values
+  showTestInterpretation: boolean; // Print the catalog interpretation after each test block
 };
 
 export type ReportLayoutConfig = {
@@ -157,7 +158,8 @@ const SECTION_DEFAULTS: ReportLayoutField<ReportSectionFieldId>[] = [
 export const defaultReportTableConfig = (): ReportTableConfig => ({
   showMethodColumn: true,
   showDepartmentHeaders: true,
-  highlightAbnormal: true
+  highlightAbnormal: true,
+  showTestInterpretation: true
 });
 
 export const defaultReportLayout = (): ReportLayoutConfig => ({
@@ -287,7 +289,11 @@ export const parseReportLayout = (raw: unknown): ReportLayoutConfig => {
       highlightAbnormal:
         typeof tableRaw.highlightAbnormal === "boolean"
           ? tableRaw.highlightAbnormal
-          : defaults.table.highlightAbnormal
+          : defaults.table.highlightAbnormal,
+      showTestInterpretation:
+        typeof tableRaw.showTestInterpretation === "boolean"
+          ? tableRaw.showTestInterpretation
+          : defaults.table.showTestInterpretation
     },
     footer: {
       fields: mergeFields(FOOTER_DEFAULTS, FOOTER_IDS, footerRaw.fields)

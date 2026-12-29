@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { ArrowRight, FlaskConical } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { labAudio } from "../../lib/audio";
-import { samplesApi } from "./samples.service";
+import { samplesApi, type SampleListItem } from "./samples.service";
 import type { SampleDto } from "../orders/orders.service";
 import { connectRealtime, requestedRealtimeTenant } from "../../services/realtime";
 import { useTenant } from "../../modules/tenant/tenant.context";
@@ -34,6 +34,7 @@ export const LabReceivingDesk = (): JSX.Element => {
   const [flash, setFlash] = useState<{ ok: boolean; text: string } | null>(null);
   const [activeOrderId, setActiveOrderId] = useState("");
   const [recollectedIds, setRecollectedIds] = useState<Set<string>>(() => new Set());
+  const [queueFilter, setQueueFilter] = useState("");
 
   const { data: samples = [] } = useQuery({
     queryKey: ["samples-desk"],
@@ -51,7 +52,7 @@ export const LabReceivingDesk = (): JSX.Element => {
     socket.on("sample:updated", (payload: { data?: { sample?: SampleDto } }) => {
       const sample = payload?.data?.sample;
       if (!sample) return;
-      qc.setQueryData<SampleDto[]>(["samples-desk"], (prev = []) => {
+      qc.setQueryData<SampleListItem[]>(["samples-desk"], (prev = []) => {
         const idx = prev.findIndex((s) => s.id === sample.id);
         if (idx === -1) return [sample, ...prev];
         const next = [...prev];
@@ -135,7 +136,18 @@ export const LabReceivingDesk = (): JSX.Element => {
     });
   };
 
-  const recent = samples.slice(0, 40);
+  const rejectedOpen = samples.filter(
+    (sample) => sample.status === "REJECTED" && !sample.replacedBySampleId && !recollectedIds.has(sample.id)
+  );
+  const recent = samples
+    .filter((sample) => {
+      const q = queueFilter.trim().toLowerCase();
+      if (!q) return true;
+      return [sample.barcode, sample.status, sample.sampleType, sample.tubeColor].some((value) =>
+        String(value).toLowerCase().includes(q)
+      );
+    })
+    .slice(0, 80);
 
   return (
     <section className="page-shell">
@@ -199,8 +211,38 @@ export const LabReceivingDesk = (): JSX.Element => {
         ) : null}
       </div>
 
+      {rejectedOpen.length > 0 ? (
+        <div className="card">
+          <h2 className="card-title">Recollection needed</h2>
+          <p className="text-muted">These tubes were rejected and still need a replacement draw.</p>
+          {rejectedOpen.map((sample) => (
+            <div key={sample.id} className="flex items-center justify-between gap-3" style={{ marginTop: 8 }}>
+              <span>
+                <code>{sample.barcode}</code> · {sample.rejectionReason || "Rejected"}
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={recollectMutation.isPending}
+                onClick={() => recollectMutation.mutate(sample.id)}
+              >
+                Create replacement tube
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
       <div className="card">
         <h2 className="card-title">Live sample grid</h2>
+        <input
+          className="form-control"
+          value={queueFilter}
+          onChange={(e) => setQueueFilter(e.target.value)}
+          placeholder="Search barcode, tube, or status"
+          aria-label="Search receiving queue"
+          style={{ marginBottom: 12 }}
+        />
         <div className="table-scroll">
           <table className="data-table">
             <thead>

@@ -42,7 +42,8 @@ const mapTestRow = (r: Record<string, unknown>): Test => ({
   sampleType: (r.sample_type as string) ?? "BLOOD",
   tubeColor: (r.tube_color as string) ?? "PURPLE",
   isActive: r.is_active !== false,
-  turnaroundHours: r.turnaround_hours == null ? null : Number(r.turnaround_hours)
+  turnaroundHours: r.turnaround_hours == null ? null : Number(r.turnaround_hours),
+  interpretation: (r.interpretation as string | null) ?? null
 });
 
 const mapParameterRow = (r: Record<string, unknown>): ParameterDetail => ({
@@ -57,7 +58,8 @@ const mapParameterRow = (r: Record<string, unknown>): ParameterDetail => ({
   criticalLow: r.critical_low == null ? null : Number(r.critical_low),
   criticalHigh: r.critical_high == null ? null : Number(r.critical_high),
   methodology: (r.methodology as string | null) ?? null,
-  analyzerCode: (r.analyzer_code as string | null) ?? null
+  analyzerCode: (r.analyzer_code as string | null) ?? null,
+  referenceText: (r.reference_text as string | null) ?? null
 });
 
 const assertDepartmentOwned = async (tenantId: string, departmentId: string): Promise<void> => {
@@ -249,7 +251,7 @@ export const catalogRepository = {
   async listTestsForDepartment(tenantId: string, departmentId: string): Promise<Test[]> {
     ensurePg();
     const result = await db.query(
-      `SELECT id, department_id, name, code, price_minor, sample_type, tube_color, is_active, turnaround_hours
+      `SELECT id, department_id, name, code, price_minor, sample_type, tube_color, is_active, turnaround_hours, interpretation
        FROM tests
        WHERE tenant_id = $1 AND department_id = $2
        ORDER BY name ASC`,
@@ -268,6 +270,7 @@ export const catalogRepository = {
       sampleType?: string;
       tubeColor?: string;
       turnaroundHours?: number | null;
+      interpretation?: string | null;
     },
     actorUserId: string
   ): Promise<Test> {
@@ -297,10 +300,10 @@ export const catalogRepository = {
     }
     const created = await db.transaction(async (client) => {
       const result = await client.query(
-        `INSERT INTO tests (id, tenant_id, department_id, name, code, price_minor, sample_type, tube_color, is_active, turnaround_hours)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE,$9)
-         RETURNING id, department_id, name, code, price_minor, sample_type, tube_color, is_active, turnaround_hours`,
-        [id, tenantId, input.departmentId, cleaned, code, priceMinor, sampleType, tubeColor, input.turnaroundHours ?? null]
+        `INSERT INTO tests (id, tenant_id, department_id, name, code, price_minor, sample_type, tube_color, is_active, turnaround_hours, interpretation)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE,$9,$10)
+         RETURNING id, department_id, name, code, price_minor, sample_type, tube_color, is_active, turnaround_hours, interpretation`,
+        [id, tenantId, input.departmentId, cleaned, code, priceMinor, sampleType, tubeColor, input.turnaroundHours ?? null, input.interpretation?.trim() || null]
       );
       if (priceMinor > 0) {
         await client.query(
@@ -333,6 +336,7 @@ export const catalogRepository = {
       tubeColor: string;
       isActive: boolean;
       turnaroundHours: number | null;
+      interpretation: string | null;
       priceChangeReason: string;
     }>,
     actorUserId: string
@@ -341,7 +345,7 @@ export const catalogRepository = {
     await assertTestOwned(tenantId, testId);
     const updated = await db.transaction(async (client) => {
       const existingRes = await client.query(
-        `SELECT id, department_id, name, code, price_minor, sample_type, tube_color, is_active, turnaround_hours
+        `SELECT id, department_id, name, code, price_minor, sample_type, tube_color, is_active, turnaround_hours, interpretation
          FROM tests WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
         [tenantId, testId]
       );
@@ -363,9 +367,9 @@ export const catalogRepository = {
       const result = await client.query(
         `UPDATE tests
          SET name = $3, code = $4, price_minor = $5, sample_type = $6, tube_color = $7,
-             is_active = $8, turnaround_hours = $9, updated_at = NOW()
+             is_active = $8, turnaround_hours = $9, interpretation = $10, updated_at = NOW()
          WHERE tenant_id = $1 AND id = $2
-         RETURNING id, department_id, name, code, price_minor, sample_type, tube_color, is_active, turnaround_hours`,
+         RETURNING id, department_id, name, code, price_minor, sample_type, tube_color, is_active, turnaround_hours, interpretation`,
         [
           tenantId,
           testId,
@@ -375,7 +379,8 @@ export const catalogRepository = {
           input.sampleType?.trim() || cur.sampleType,
           input.tubeColor?.trim() || cur.tubeColor,
           input.isActive ?? cur.isActive,
-          input.turnaroundHours !== undefined ? input.turnaroundHours : cur.turnaroundHours
+          input.turnaroundHours !== undefined ? input.turnaroundHours : cur.turnaroundHours,
+          input.interpretation !== undefined ? input.interpretation?.trim() || null : cur.interpretation
         ]
       );
       // Order lines snapshot their price at booking, so this never alters issued bills.
@@ -389,7 +394,7 @@ export const catalogRepository = {
       return { before: cur, after: mapTestRow(result.rows[0]) };
     });
     const changes: Record<string, { from: unknown; to: unknown }> = {};
-    for (const key of ["name", "code", "priceMinor", "sampleType", "tubeColor", "isActive", "turnaroundHours"] as const) {
+    for (const key of ["name", "code", "priceMinor", "sampleType", "tubeColor", "isActive", "turnaroundHours", "interpretation"] as const) {
       if (updated.before[key] !== updated.after[key]) changes[key] = { from: updated.before[key], to: updated.after[key] };
     }
     if (Object.keys(changes).length > 0) {
@@ -429,7 +434,7 @@ export const catalogRepository = {
     params.push(query.pageSize, (query.page - 1) * query.pageSize);
     const rows = await db.query(
       `SELECT t.id, t.department_id, t.name, t.code, t.price_minor, t.sample_type, t.tube_color, t.is_active,
-              t.turnaround_hours, d.name AS department_name,
+              t.turnaround_hours, t.interpretation, d.name AS department_name,
               (SELECT COUNT(*)::int FROM test_parameter_assignments a WHERE a.tenant_id = t.tenant_id AND a.test_id = t.id) AS parameter_count
        FROM tests t JOIN departments d ON d.id = t.department_id AND d.tenant_id = t.tenant_id
        WHERE ${whereSql}
@@ -624,6 +629,7 @@ export const catalogRepository = {
       criticalHigh?: number | null;
       methodology?: string | null;
       analyzerCode?: string | null;
+      referenceText?: string | null;
     }
   ): Promise<ParameterDetail> {
     ensurePg();
@@ -648,8 +654,8 @@ export const catalogRepository = {
     const result = await db.query(
       `INSERT INTO parameters
        (id, tenant_id, name, unit, value_type, input_type, formula, formula_alias,
-        dropdown_options, critical_low, critical_high, methodology, analyzer_code)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13)
+        dropdown_options, critical_low, critical_high, methodology, analyzer_code, reference_text)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14)
        RETURNING *`,
       [
         id,
@@ -664,7 +670,8 @@ export const catalogRepository = {
         input.criticalLow ?? null,
         input.criticalHigh ?? null,
         input.methodology?.trim() || null,
-        input.analyzerCode?.trim() || null
+        input.analyzerCode?.trim() || null,
+        input.referenceText?.trim() || null
       ]
     );
     return mapParameterRow(result.rows[0]);
@@ -694,6 +701,7 @@ export const catalogRepository = {
       criticalHigh: number | null;
       methodology: string | null;
       analyzerCode: string | null;
+      referenceText: string | null;
     }>,
     preloadedExisting?: ParameterDetail
   ): Promise<ParameterDetail> {
@@ -742,7 +750,7 @@ export const catalogRepository = {
          name = $3, unit = $4, value_type = $5, input_type = $6,
          formula = $7, formula_alias = $8, dropdown_options = $9::jsonb,
          critical_low = $10, critical_high = $11, methodology = $12, analyzer_code = $13,
-         updated_at = NOW()
+         reference_text = $14, updated_at = NOW()
        WHERE tenant_id = $1 AND id = $2
        RETURNING *`,
       [
@@ -758,7 +766,8 @@ export const catalogRepository = {
         input.criticalLow !== undefined ? input.criticalLow : existing.criticalLow,
         input.criticalHigh !== undefined ? input.criticalHigh : existing.criticalHigh,
         input.methodology !== undefined ? input.methodology : existing.methodology,
-        input.analyzerCode !== undefined ? input.analyzerCode : existing.analyzerCode
+        input.analyzerCode !== undefined ? input.analyzerCode : existing.analyzerCode,
+        input.referenceText !== undefined ? input.referenceText : existing.referenceText
       ]
     );
     return mapParameterRow(result.rows[0]);
@@ -808,6 +817,7 @@ export const catalogRepository = {
         criticalHigh: detail.criticalHigh,
         methodology: detail.methodology,
         analyzerCode: detail.analyzerCode,
+        referenceText: detail.referenceText,
         ranges: rangesByParam.get(detail.id) ?? [],
         sharedWithTests: sharing.get(detail.id) ?? []
       };
@@ -834,6 +844,7 @@ export const catalogRepository = {
       criticalHigh?: number | null;
       methodology?: string | null;
       analyzerCode?: string | null;
+      referenceText?: string | null;
       sortIndex?: number;
       reuseExisting?: boolean;
       ranges?: Array<Omit<ParameterNormalRangeRule, "id">>;
@@ -918,6 +929,7 @@ export const catalogRepository = {
         criticalHigh: number | null;
         methodology: string | null;
         analyzerCode: string | null;
+        referenceText: string | null;
       }>;
       ranges?: Array<Omit<ParameterNormalRangeRule, "id">>;
       /** Test being edited. Unless `applyToAllTests`, a shared parameter is copied for this test first. */

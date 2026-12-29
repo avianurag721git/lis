@@ -11,9 +11,11 @@ export type Test = {
   tubeColor?: string;
   isActive?: boolean;
   turnaroundHours?: number | null;
+  interpretation?: string | null;
 };
-export type CatalogTestRow = Required<Omit<Test, "turnaroundHours">> & {
+export type CatalogTestRow = Required<Omit<Test, "turnaroundHours" | "interpretation">> & {
   turnaroundHours: number | null;
+  interpretation: string | null;
   departmentName: string;
   parameterCount: number;
 };
@@ -27,7 +29,13 @@ export type PriceHistoryEntry = {
   changedByName: string | null;
   changedAt: string;
 };
-export type StarterCatalogResult = { testsCreated: number; testsSkipped: number; parametersCreated: number };
+export type StarterCatalogResult = {
+  testsCreated: number;
+  testsSkipped: number;
+  testsUpdated?: number;
+  parametersCreated: number;
+  parametersUpdated?: number;
+};
 export type TestPackage = {
   id: string;
   name: string;
@@ -62,6 +70,7 @@ export type ParameterDetail = {
   criticalHigh: number | null;
   methodology: string | null;
   analyzerCode: string | null;
+  referenceText: string | null;
 };
 
 export type RangeRule = {
@@ -123,6 +132,7 @@ export const catalogApi = {
       tubeColor: string;
       isActive: boolean;
       turnaroundHours: number | null;
+      interpretation: string | null;
       priceChangeReason: string;
     }>
   ): Promise<Test> {
@@ -150,7 +160,11 @@ export const catalogApi = {
     return data.history;
   },
   async installStarterCatalog(): Promise<StarterCatalogResult> {
-    const { data } = await httpClient.post<{ result: StarterCatalogResult }>("/catalog/starter-catalog", {});
+    const { data } = await httpClient.post<{ result: StarterCatalogResult }>(
+      "/catalog/starter-catalog",
+      {},
+      { timeout: 120_000 }
+    );
     return data.result;
   },
   async listPackages(): Promise<TestPackage[]> {
@@ -215,6 +229,7 @@ export const catalogApi = {
       criticalHigh?: number | null;
       methodology?: string | null;
       analyzerCode?: string | null;
+      referenceText?: string | null;
       sortIndex?: number;
       ranges?: Array<Omit<RangeRule, "id">>;
     }
@@ -240,6 +255,7 @@ export const catalogApi = {
         criticalHigh: number | null;
         methodology: string | null;
         analyzerCode: string | null;
+        referenceText: string | null;
       }>;
       ranges?: Array<Omit<RangeRule, "id">>;
       /** Test being edited; a shared parameter is copied for it unless `applyToAllTests`. */

@@ -341,6 +341,9 @@ export const LoginPage = (): JSX.Element => {
               <ButtonSpinner label="Sign in" loadingLabel="Signing in…" loading={submitting} />
             </button>
           </motion.div>
+          <p className="login-card__hint">
+            On a phone? <a href={import.meta.env.VITE_MOBILE_URL || "http://127.0.0.1:5174"}>Open the mobile app</a>
+          </p>
         </motion.form>
       </section>
     </div>

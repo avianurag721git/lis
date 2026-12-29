@@ -21,17 +21,24 @@ export const ReportLivePreview = ({ branding, labName, layout }: Props): JSX.Ele
     const el = scrollRef.current;
     if (!el || !fitWidth) return;
 
+    let rafId = 0;
     const updateFitScale = () => {
-      // Subtract horizontal padding (24px-40px) so the full A4 width fits comfortably
-      const available = Math.max(240, el.clientWidth - 32);
-      const next = Math.min(1, Math.max(0.35, Number((available / A4_WIDTH_PX).toFixed(2))));
-      setScale(next);
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        // Subtract horizontal padding (24px-40px) so the full A4 width fits comfortably
+        const available = Math.max(240, el.clientWidth - 32);
+        const next = Math.min(1, Math.max(0.35, Number((available / A4_WIDTH_PX).toFixed(2))));
+        setScale((prev) => (Math.abs(prev - next) >= 0.01 ? next : prev));
+      });
     };
 
     updateFitScale();
     const ro = new ResizeObserver(updateFitScale);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
   }, [fitWidth]);
 
   const primary = branding.primaryColor || "#0b5cab";
@@ -148,7 +155,11 @@ export const ReportLivePreview = ({ branding, labName, layout }: Props): JSX.Ele
       </div>
 
       {/* Canvas Scroll Area */}
-      <div ref={scrollRef} className="flex-1 overflow-auto p-3 sm:p-4 bg-slate-950/70">
+      <div
+        ref={scrollRef}
+        style={{ scrollbarGutter: "stable" }}
+        className="flex-1 overflow-auto p-3 sm:p-4 bg-slate-950/70"
+      >
         <div
           style={{
             width: `${210 * scale}mm`,

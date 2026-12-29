@@ -14,6 +14,7 @@ import { ProtectedRoute, PermissionRoute, SuperAdminRoute, PlatformAdminRoute } 
 import { PatientsPage } from "../pages/PatientsPage";
 import { OrderBookingPage } from "../pages/OrderBookingPage";
 import { PhlebotomyPage } from "../pages/PhlebotomyPage";
+import { DispatchPage } from "../pages/DispatchPage";
 import { LabReceivingPage } from "../pages/LabReceivingPage";
 import { LabResultsPage } from "../pages/LabResultsPage";
 import { PathologistPage } from "../pages/PathologistPage";
@@ -88,6 +89,9 @@ export const AppRoutes = (props: { onOpenCommand?: () => void }): JSX.Element =>
           <Route element={<PermissionRoute requiredPermission={["PATIENT_MANAGE", "ORDER_CREATE"]} />}>
             <Route path="/patients" element={<PatientsPage />} />
             <Route path="/orders" element={<OrderBookingPage />} />
+          </Route>
+          <Route element={<PermissionRoute requiredPermission="ORDER_CREATE" />}>
+            <Route path="/dispatch" element={<DispatchPage />} />
           </Route>
           <Route element={<PermissionRoute requiredPermission="SAMPLE_COLLECT" />}>
             <Route path="/phlebotomy" element={<PhlebotomyPage />} />

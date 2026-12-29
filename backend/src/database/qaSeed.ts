@@ -1,7 +1,12 @@
 import { randomUUID } from "crypto";
 import { db } from "./postgres";
-import { seedQaCatalog } from "./qaCatalog.seed";
+import { fingerprintOf, isBootStepCurrent, markBootStepCurrent } from "./bootState";
+import { QA_CATALOG_CONTENT, seedQaCatalog } from "./qaCatalog.seed";
 import { logger } from "../common/logger/logger";
+import {
+  installProductionReportCatalog,
+  reportCatalogNeedsAlign
+} from "../modules/catalog/productionReportCatalog";
 
 /** 1×1 PNG data URL — offline-safe pathologist e-signature for QA. */
 export const QA_PATHOLOGIST_SIGNATURE_URL =
@@ -56,7 +61,24 @@ export const runQaDatabaseSeed = async (
   tenantId: string,
   pathologistUserId?: string
 ): Promise<void> => {
-  await seedQaCatalog(tenantId);
+  // Seeding the catalog takes ~150 round trips, so skip it while the seed is unchanged and the
+  // report panels are intact. A wiped or edited demo lab fails the second check and is re-seeded.
+  const step = `qa_catalog:${tenantId}`;
+  const fingerprint = fingerprintOf([QA_CATALOG_CONTENT]);
+  const [seeded, needsAlign] = await Promise.all([
+    isBootStepCurrent(step, fingerprint),
+    reportCatalogNeedsAlign(tenantId)
+  ]);
+  if (!seeded || needsAlign) {
+    await seedQaCatalog(tenantId);
+    // Align to the sample-report panels whenever those drifted, so a restart cannot leave
+    // CBC/LFT/KFT/lipid reports unusable.
+    if (await reportCatalogNeedsAlign(tenantId)) {
+      await installProductionReportCatalog(tenantId);
+      logger.info({ tenantId }, "sample-report catalog aligned after QA seed");
+    }
+    await markBootStepCurrent(step, fingerprint);
+  }
   await seedQaB2BFranchisee(tenantId);
   if (pathologistUserId) {
     await seedQaPathologistProfile(tenantId, pathologistUserId);

@@ -14,6 +14,12 @@ export type HomeCollectionTrip = {
   lastLocationAt: string | null;
   startedAt: string;
   completedAt: string | null;
+  /** Present on the active-trip list so a lab can see which collector is out. */
+  phlebotomistName?: string | null;
+  orderNumber?: string | null;
+  patientName?: string | null;
+  /** True when the collector has not sent a location in the last 3 minutes. */
+  locationStale?: boolean;
 };
 
 export type PublicTrackPayload = {

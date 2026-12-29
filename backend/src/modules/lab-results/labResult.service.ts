@@ -34,6 +34,16 @@ const formatRange = (min: number | null, max: number | null, hasUnknownAge = fal
   return `${min} - ${max}`;
 };
 
+const displayReferenceRange = (
+  referenceText: string | null | undefined,
+  min: number | null,
+  max: number | null,
+  hasUnknownAge = false
+): string => {
+  const custom = referenceText?.trim();
+  return custom ? custom : formatRange(min, max, hasUnknownAge);
+};
+
 const ageMatchesDays = (ageDays: number, ageMinDays: number | null, ageMaxDays: number | null): boolean => {
   if (ageMinDays != null && ageDays < ageMinDays) return false;
   if (ageMaxDays != null && ageDays >= ageMaxDays) return false;
@@ -229,7 +239,7 @@ const enrichAndPersistEntries = async (input: {
 }): Promise<LabResultEntryDto[]> => {
   // Load all parameters for this lab result's test (H11: tenant-scoped join)
   const testParams = await db.query(
-    `SELECT p.id, p.name, p.unit, p.input_type, p.dropdown_options, p.methodology,
+    `SELECT p.id, p.name, p.unit, p.input_type, p.dropdown_options, p.methodology, p.reference_text,
             p.formula, COALESCE(NULLIF(p.formula_alias, ''), '') AS formula_alias,
             p.critical_low, p.critical_high
      FROM lab_results lr
@@ -247,6 +257,7 @@ const enrichAndPersistEntries = async (input: {
     inputType: ((r.input_type as string) || "NUMERIC") as LabResultEntryDto["inputType"],
     dropdownOptions: Array.isArray(r.dropdown_options) ? (r.dropdown_options as string[]) : [],
     methodology: (r.methodology as string | null) ?? null,
+    referenceText: (r.reference_text as string | null) ?? null,
     formula: (r.formula as string | null) ?? null,
     formulaAlias: (r.formula_alias as string) || aliasFromParameterName(r.name as string),
     criticalLow: r.critical_low == null ? null : Number(r.critical_low),
@@ -340,7 +351,7 @@ const enrichAndPersistEntries = async (input: {
     );
     const referenceMin = best?.normalMin ?? null;
     const referenceMax = best?.normalMax ?? null;
-    const referenceRange = formatRange(referenceMin, referenceMax, hasUnknownAge);
+    const referenceRange = displayReferenceRange(p.referenceText, referenceMin, referenceMax, hasUnknownAge);
 
     let isAbnormal = false;
     let flag: "H" | "L" | "CRITICAL" | null = null;
@@ -526,6 +537,7 @@ const mapPendingRow = async (tenantId: string, row: any): Promise<PendingLabResu
        p.critical_low,
        p.critical_high,
        p.methodology,
+       p.reference_text,
        e.value_numeric,
        e.value_text,
        e.is_calculated,
@@ -617,7 +629,7 @@ const mapPendingRow = async (tenantId: string, row: any): Promise<PendingLabResu
     const referenceRange =
       isVerified && e.snapshot_reference_range != null
         ? (e.snapshot_reference_range as string)
-        : formatRange(referenceMin, referenceMax, hasUnknownAge);
+        : displayReferenceRange(e.reference_text as string | null, referenceMin, referenceMax, hasUnknownAge);
 
     const deltaCheck: DeltaCheck | null =
       e.delta_flag === "HIGH_VARIANCE" && e.delta_previous_value != null
@@ -684,6 +696,7 @@ const mapPendingRow = async (tenantId: string, row: any): Promise<PendingLabResu
     patientDob: coerceIsoDate(row.patient_dob as Date | string | null | undefined),
     testId: row.test_id,
     testName: row.test_name,
+    testInterpretation: (row.test_interpretation as string | null) ?? null,
     testSampleType: row.test_sample_type ?? null,
     departmentId: row.department_id,
     departmentName: row.department_name,
@@ -727,8 +740,8 @@ const pendingSelectSql = `SELECT lr.*, o.order_number,
               p.gender AS patient_gender, p.date_of_birth AS patient_dob,
               ${PATIENT_AGE_YEARS_SQL} AS patient_age_years,
               ${PATIENT_AGE_DAYS_SQL} AS patient_age_days,
-              t.name AS test_name, t.sample_type AS test_sample_type, d.name AS department_name,
-              rd.name AS referral_doctor_name,
+              t.name AS test_name, t.interpretation AS test_interpretation, t.sample_type AS test_sample_type, d.name AS department_name,
+              rd.name AS referral_doctor_name, o.referred_doctor,
               (SELECT MIN(s.collected_at) FROM samples s WHERE s.order_id = o.id AND s.tenant_id = o.tenant_id) AS sample_collected_at,
               (SELECT MIN(s.received_at) FROM samples s WHERE s.order_id = o.id AND s.tenant_id = o.tenant_id) AS sample_received_at,
               (SELECT s.sample_type FROM samples s WHERE s.order_id = o.id AND s.tenant_id = o.tenant_id ORDER BY s.collected_at NULLS LAST LIMIT 1) AS sample_type,

@@ -23,6 +23,8 @@ export type BookOrderInput = {
     ageYears?: number | null;
   };
   collectionType: CollectionType;
+  collectionAddress?: string | null;
+  preferredCollectionTime?: string | null;
   franchiseeId?: string | null;
   referredDoctor?: string | null;
   referralDoctorId?: string | null;
@@ -41,6 +43,10 @@ export type OrderBooking = {
   orderNumber: string;
   patientId: string;
   collectionType: CollectionType;
+  collectionAddress: string | null;
+  preferredCollectionTime: string | null;
+  assignedPhlebotomistId: string | null;
+  assignedPhlebotomistName: string | null;
   franchiseeId: string | null;
   referredDoctor: string | null;
   paymentStatus: string;

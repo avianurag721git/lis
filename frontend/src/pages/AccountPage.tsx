@@ -16,6 +16,8 @@ type MyReport = {
   hasPdf: boolean;
   viewUrl: string | null;
   passcode: string | null;
+  status?: string;
+  collectionType?: string;
 };
 
 export const AccountPage = (): JSX.Element => {
@@ -184,6 +186,7 @@ export const AccountPage = (): JSX.Element => {
                   <tr>
                     <th>Order</th>
                     <th>Patient</th>
+                    <th>Status</th>
                     <th>Ordered</th>
                     <th>Report</th>
                   </tr>
@@ -198,6 +201,7 @@ export const AccountPage = (): JSX.Element => {
                         {r.patientName}{" "}
                         <span className="text-muted">({r.patientCode})</span>
                       </td>
+                      <td>{r.status ?? "—"}</td>
                       <td>{r.orderedAt ? formatDateTime(r.orderedAt) : "—"}</td>
                       <td>
                         {r.viewUrl ? (
@@ -207,6 +211,12 @@ export const AccountPage = (): JSX.Element => {
                         ) : (
                           "Pending"
                         )}
+                        {r.collectionType === "HOME_COLLECTION" ? (
+                          <>
+                            {" · "}
+                            <a href={`/track-phleb/${r.orderId}`}>Track collector</a>
+                          </>
+                        ) : null}
                       </td>
                     </tr>
                   ))}

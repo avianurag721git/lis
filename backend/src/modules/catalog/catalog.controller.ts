@@ -72,7 +72,8 @@ export const createTest = async (req: Request, res: Response, next: NextFunction
         ...(req.body.priceMinor !== undefined ? { priceMinor: req.body.priceMinor } : {}),
         ...(req.body.sampleType !== undefined ? { sampleType: req.body.sampleType } : {}),
         ...(req.body.tubeColor !== undefined ? { tubeColor: req.body.tubeColor } : {}),
-        ...(req.body.turnaroundHours !== undefined ? { turnaroundHours: req.body.turnaroundHours } : {})
+        ...(req.body.turnaroundHours !== undefined ? { turnaroundHours: req.body.turnaroundHours } : {}),
+        ...(req.body.interpretation !== undefined ? { interpretation: req.body.interpretation } : {})
       },
       actorId(req)
     );

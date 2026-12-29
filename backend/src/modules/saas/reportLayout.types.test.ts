@@ -17,6 +17,7 @@ assert("default report title", defaults.header.reportTitle === "LABORATORY REPOR
 assert("default table showMethodColumn is true", defaults.table.showMethodColumn === true);
 assert("default table showDepartmentHeaders is true", defaults.table.showDepartmentHeaders === true);
 assert("default table highlightAbnormal is true", defaults.table.highlightAbnormal === true);
+assert("default table showTestInterpretation is true", defaults.table.showTestInterpretation === true);
 assert("default patient name enabled", isFieldEnabled(defaults.patient.fields, "patientName"));
 assert("default nabh badge off", !isFieldEnabled(defaults.header.fields, "nabhBadge"));
 assert("default qr on", isFieldEnabled(defaults.footer.fields, "qrCode"));

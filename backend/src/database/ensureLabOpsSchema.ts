@@ -5,9 +5,10 @@ import { env } from "../config/env";
 import { logger } from "../common/logger/logger";
 import { splitSharedParameters } from "../modules/catalog/parameterDecoupling";
 import { runMethodologyBackfillOnce } from "../modules/catalog/methodologyDefaults";
-import { ensureBillingSchema } from "../modules/billing/billingSchema";
-import { ensureReportSecuritySchema } from "../modules/pdf-engine/reportSecurity.schema";
-import { ensureSamplesSchema } from "../modules/samples/samplesSchema";
+import { BILLING_HARDENING_DDL, markBillingSchemaEnsured } from "../modules/billing/billingSchema";
+import { markReportSecuritySchemaEnsured, REPORT_SECURITY_SQL } from "../modules/pdf-engine/reportSecurity.schema";
+import { markSamplesSchemaEnsured, SAMPLES_RECOLLECTION_DDL } from "../modules/samples/samplesSchema";
+import { fingerprintOf, isBootStepCurrent, markBootStepCurrent } from "./bootState";
 
 /** Remove `--` line comments (outside single-quoted strings). */
 const stripLineComments = (sql: string): string => {
@@ -112,15 +113,26 @@ const IGNORABLE_PG_CODES = new Set([
   "42701" // duplicate_column
 ]);
 
-const applySqlFile = async (relativePath: string, label: string): Promise<void> => {
-  const sqlPath = path.join(__dirname, relativePath);
+type SchemaStep = {
+  label: string;
+  statements: readonly string[];
+  /** Called once this step's DDL is known to be in place. */
+  onEnsured?: () => void;
+};
+
+/** `null` when the file is missing, so an incomplete deployment is never recorded as up to date. */
+const readSqlFile = (fileName: string, label: string): SchemaStep | null => {
+  const sqlPath = path.join(__dirname, "../../database", fileName);
   if (!fs.existsSync(sqlPath)) {
     logger.warn({ sqlPath }, `${label} SQL file missing`);
-    return;
+    return null;
   }
-  const sql = fs.readFileSync(sqlPath, "utf8");
-  const statements = splitSqlStatements(sql);
+  return { label, statements: splitSqlStatements(fs.readFileSync(sqlPath, "utf8")) };
+};
 
+/** Runs statements one by one, tolerating "already exists". Returns how many really failed. */
+const applyStatements = async (label: string, statements: readonly string[]): Promise<number> => {
+  let failed = 0;
   for (const statement of statements) {
     try {
       await db.query(statement);
@@ -129,15 +141,15 @@ const applySqlFile = async (relativePath: string, label: string): Promise<void> 
       if (code && IGNORABLE_PG_CODES.has(code)) {
         continue;
       }
+      failed += 1;
       logger.warn({ err, statement: statement.slice(0, 120) }, `${label} DDL statement skipped/failed`);
     }
   }
-  logger.info(`${label} schema ensured`);
+  return failed;
 };
 
 /** Idempotent column/table patches when SQL files were partially applied. */
-const ensureCriticalPatches = async (): Promise<void> => {
-  const patches = [
+const CRITICAL_PATCHES: readonly string[] = [
     `ALTER TABLE patients ADD COLUMN IF NOT EXISTS uhid TEXT`,
     `UPDATE patients SET uhid = patient_code WHERE uhid IS NULL`,
     `CREATE UNIQUE INDEX IF NOT EXISTS uq_patients_tenant_uhid ON patients (tenant_id, uhid)`,
@@ -171,67 +183,103 @@ const ensureCriticalPatches = async (): Promise<void> => {
     `ALTER TABLE saas_tenants ALTER COLUMN plan SET DEFAULT 'STARTER'`,
     `ALTER TABLE subscriptions DROP CONSTRAINT IF EXISTS subscriptions_plan_check`,
     `ALTER TABLE subscriptions ADD CONSTRAINT subscriptions_plan_check CHECK (plan IN ('STARTER', 'PRO', 'ENTERPRISE'))`
+];
+
+/** Applied in this order (matches docker-entrypoint-initdb.d). */
+const SCHEMA_FILES: ReadonlyArray<readonly [fileName: string, label: string]> = [
+  ["billing.sql", "billing"],
+  ["saas.sql", "saas"],
+  ["saas_v2_multitenant.sql", "saas_v2"],
+  ["report_templates.sql", "report_templates"],
+  ["lab_ops.sql", "lab_ops"],
+  ["lab_results.sql", "lab_results"],
+  ["lab_results_pathologist.sql", "lab_results_pathologist"],
+  ["billing_b2b.sql", "billing_b2b"],
+  ["lab_inventory_qc.sql", "lab_inventory_qc"],
+  ["lab_inventory_qc_v2.sql", "lab_inventory_qc_v2"],
+  ["lab_pathologist_reject.sql", "lab_pathologist_reject"],
+  ["billing_discount_approval.sql", "billing_discount_approval"],
+  ["hl7_astm.sql", "hl7_astm"],
+  ["patient_phi.sql", "patient_phi"],
+  ["audit_immutable.sql", "audit_immutable"],
+  ["whatsapp_logistics.sql", "whatsapp_logistics"],
+  ["home_collection_dispatch.sql", "home_collection_dispatch"],
+  ["test_studio.sql", "test_studio"],
+  ["hyper_accessible.sql", "hyper_accessible"],
+  ["patient_age.sql", "patient_age"],
+  ["seed_extensions.sql", "seed_extensions"],
+  ["user_permissions.sql", "user_permissions"],
+  ["order_lifecycle.sql", "order_lifecycle"],
+  ["referral_doctors_v2.sql", "referral_doctors_v2"],
+  ["auth_users.sql", "auth_users"],
+  ["auth_users_sessions.sql", "auth_users_sessions"],
+  ["2026_12_catalog_fixes.sql", "catalog_fixes_2026_12"],
+  ["2026_12_sample_report_catalog.sql", "sample_report_catalog_2026_12"]
+];
+
+const SCHEMA_STEP = "lab_ops_schema";
+
+/** Row clean-ups inside the SQL files. They also cover rows added since the last boot, so they always run. */
+const DATA_STATEMENT = /^(UPDATE|INSERT)\b/i;
+
+const loadSchemaSteps = (): { steps: SchemaStep[]; complete: boolean } => {
+  const loaded: Array<SchemaStep | null> = [
+    ...SCHEMA_FILES.map(([fileName, label]) => readSqlFile(fileName, label)),
+    { label: "critical_patches", statements: CRITICAL_PATCHES },
+    { label: "billing_hardening", statements: BILLING_HARDENING_DDL, onEnsured: markBillingSchemaEnsured },
+    {
+      label: "report_security",
+      statements: splitSqlStatements(REPORT_SECURITY_SQL),
+      onEnsured: markReportSecuritySchemaEnsured
+    },
+    { label: "samples_recollection", statements: SAMPLES_RECOLLECTION_DDL, onEnsured: markSamplesSchemaEnsured },
+    readSqlFile("2026_12_self_service_onboarding.sql", "self_service_onboarding_2026_12")
   ];
-  for (const sql of patches) {
-    try {
-      await db.query(sql);
-    } catch (err) {
-      logger.warn({ err, sql }, "critical schema patch skipped");
-    }
+  const steps = loaded.filter((step): step is SchemaStep => step !== null);
+  return { steps, complete: steps.length === loaded.length };
+};
+
+/** One round trip for all row clean-ups; falls back to one by one so a single failure cannot block the rest. */
+const applyDataStatements = async (steps: readonly SchemaStep[]): Promise<void> => {
+  const statements = steps.flatMap((step) => step.statements).filter((sql) => DATA_STATEMENT.test(sql.trim()));
+  try {
+    await db.query(statements.join(";\n"));
+  } catch (err) {
+    logger.warn({ err }, "batched data clean-up failed; retrying one statement at a time");
+    await applyStatements("data clean-up", statements);
   }
 };
 
 /**
- * Apply full DDL chain on boot so existing Docker volumes pick up
- * orders/samples/results without requiring a destructive volume wipe.
+ * Bring the database schema up to date on boot. The full DDL chain (hundreds of round trips) runs only
+ * when its content differs from what this database last applied successfully.
  */
 export const ensureLabOpsSchema = async (): Promise<void> => {
   if (!env.databaseUrl) {
     return;
   }
 
-  // Match docker-entrypoint-initdb.d order
-  await applySqlFile("../../database/billing.sql", "billing");
-  await applySqlFile("../../database/saas.sql", "saas");
-  await applySqlFile("../../database/saas_v2_multitenant.sql", "saas_v2");
-  await applySqlFile("../../database/report_templates.sql", "report_templates");
-  await applySqlFile("../../database/lab_ops.sql", "lab_ops");
-  await applySqlFile("../../database/lab_results.sql", "lab_results");
-  await applySqlFile("../../database/lab_results_pathologist.sql", "lab_results_pathologist");
-  await applySqlFile("../../database/billing_b2b.sql", "billing_b2b");
-  await applySqlFile("../../database/lab_inventory_qc.sql", "lab_inventory_qc");
-  await applySqlFile("../../database/lab_inventory_qc_v2.sql", "lab_inventory_qc_v2");
-  await applySqlFile("../../database/lab_pathologist_reject.sql", "lab_pathologist_reject");
-  await applySqlFile("../../database/billing_discount_approval.sql", "billing_discount_approval");
-  await applySqlFile("../../database/hl7_astm.sql", "hl7_astm");
-  await applySqlFile("../../database/patient_phi.sql", "patient_phi");
-  await applySqlFile("../../database/audit_immutable.sql", "audit_immutable");
-  await applySqlFile("../../database/whatsapp_logistics.sql", "whatsapp_logistics");
-  await applySqlFile("../../database/test_studio.sql", "test_studio");
-  await applySqlFile("../../database/hyper_accessible.sql", "hyper_accessible");
-  await applySqlFile("../../database/patient_age.sql", "patient_age");
-  await applySqlFile("../../database/seed_extensions.sql", "seed_extensions");
+  const { steps, complete } = loadSchemaSteps();
+  const fingerprint = fingerprintOf(steps.flatMap((step) => [step.label, ...step.statements]));
 
-  await applySqlFile("../../database/user_permissions.sql", "user_permissions");
-  await applySqlFile("../../database/order_lifecycle.sql", "order_lifecycle");
-  await applySqlFile("../../database/referral_doctors_v2.sql", "referral_doctors_v2");
-  await applySqlFile("../../database/auth_users.sql", "auth_users");
-  await applySqlFile("../../database/auth_users_sessions.sql", "auth_users_sessions");
-  await applySqlFile("../../database/2026_12_catalog_fixes.sql", "catalog_fixes_2026_12");
-
-  await ensureCriticalPatches();
-  await ensureBillingSchema();
-  try {
-    await ensureReportSecuritySchema();
-  } catch (err) {
-    logger.error({ err }, "report security schema failed");
+  if (complete && (await isBootStepCurrent(SCHEMA_STEP, fingerprint))) {
+    await applyDataStatements(steps);
+    for (const step of steps) step.onEnsured?.();
+    logger.info("database schema unchanged; structure checks skipped");
+  } else {
+    let failed = 0;
+    for (const step of steps) {
+      const stepFailed = await applyStatements(step.label, step.statements);
+      failed += stepFailed;
+      if (stepFailed === 0) step.onEnsured?.();
+      logger.info(`${step.label} schema ensured`);
+    }
+    if (complete && failed === 0) {
+      await markBootStepCurrent(SCHEMA_STEP, fingerprint);
+    } else {
+      logger.warn({ failed, complete }, "schema not fully applied; it will be checked again next start");
+    }
   }
-  try {
-    await ensureSamplesSchema();
-  } catch (err) {
-    logger.error({ err }, "samples recollection schema failed");
-  }
-  await applySqlFile("../../database/2026_12_self_service_onboarding.sql", "self_service_onboarding_2026_12");
 
   try {
     await splitSharedParameters();

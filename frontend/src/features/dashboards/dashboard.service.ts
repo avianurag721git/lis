@@ -47,6 +47,7 @@ export type LivePipeline = {
   }>;
   phlebotomists: Array<{
     userId: string;
+    name?: string;
     activeCollections: number;
     lastCollectedAt: string | null;
   }>;
@@ -62,6 +63,34 @@ export const lisDashboardApi = {
   },
   async tatMetrics(): Promise<TatMetrics> {
     const { data } = await httpClient.get<ApiOk<TatMetrics>>("/analytics/tat-metrics");
+    return data.data;
+  },
+  async tatOverdue(): Promise<{
+    slaHours: number;
+    orders: Array<{
+      orderId: string;
+      orderNumber: string;
+      patientName: string;
+      testName: string;
+      collectedAt: string;
+      hoursOpen: number;
+      slaHours: number;
+    }>;
+  }> {
+    const { data } = await httpClient.get<
+      ApiOk<{
+        slaHours: number;
+        orders: Array<{
+          orderId: string;
+          orderNumber: string;
+          patientName: string;
+          testName: string;
+          collectedAt: string;
+          hoursOpen: number;
+          slaHours: number;
+        }>;
+      }>
+    >("/analytics/tat-overdue");
     return data.data;
   },
   async sampleRejections(): Promise<SampleRejectionMetrics> {

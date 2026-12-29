@@ -64,7 +64,12 @@ export type OrderBookingDto = {
   orderNumber: string;
   patientId: string;
   collectionType: CollectionType;
+  collectionAddress?: string | null;
+  preferredCollectionTime?: string | null;
+  assignedPhlebotomistId?: string | null;
+  assignedPhlebotomistName?: string | null;
   franchiseeId: string | null;
+  paymentStatus?: string;
   subtotalMinor: number;
   taxMinor: number;
   discountMinor: number;
@@ -115,6 +120,8 @@ export const ordersApi = {
     patientId?: string;
     patient?: Partial<Patient> & { mobile?: string; uhid?: string };
     collectionType: CollectionType;
+    collectionAddress?: string | null;
+    preferredCollectionTime?: string | null;
     franchiseeId?: string | null;
     referredDoctor?: string | null;
     referralDoctorId?: string | null;
@@ -168,5 +175,27 @@ export const ordersApi = {
       }>
     >("/orders/home-collection");
     return data.data.orders;
+  },
+
+  async collectors(): Promise<Array<{ id: string; name: string; email: string }>> {
+    const { data } = await httpClient.get<ApiOk<{ collectors: Array<{ id: string; name: string; email: string }> }>>(
+      "/orders/home-collection/collectors"
+    );
+    return data.data.collectors;
+  },
+
+  async assignCollector(
+    orderId: string,
+    input: { phlebotomistUserId: string | null; preferredCollectionTime?: string | null; collectionAddress?: string | null }
+  ): Promise<OrderBookingDto> {
+    const { data } = await httpClient.patch<ApiOk<{ order: OrderBookingDto }>>(
+      `/orders/${orderId}/assign-collector`,
+      input
+    );
+    return data.data.order;
+  },
+
+  async cancelVisit(orderId: string, reason: string): Promise<void> {
+    await httpClient.post(`/orders/${orderId}/cancel-visit`, { reason });
   }
 };

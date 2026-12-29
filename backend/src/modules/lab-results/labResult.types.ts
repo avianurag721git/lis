@@ -56,6 +56,7 @@ export type PendingLabResultRow = {
   patientDob: string | null;
   testId: string;
   testName: string;
+  testInterpretation: string | null;
   testSampleType: string | null;
   departmentId: string;
   departmentName: string;

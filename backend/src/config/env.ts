@@ -37,10 +37,32 @@ const readSecretOrValue = (value: string | undefined, fileVar: string | undefine
 /** Comma-separated in `CORS_ORIGIN`. Default allows both Vite dev URLs (localhost vs 127.0.0.1 are different origins). */
 const parseCorsOrigins = (): string[] => {
   const raw = process.env.CORS_ORIGIN?.trim();
-  if (!raw) {
-    return ["http://localhost:5173", "http://127.0.0.1:5173"];
+  const configured = raw
+    ? raw.split(",").map((s) => s.trim()).filter(Boolean)
+    : ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:5174", "http://127.0.0.1:5174"];
+  if (parseNodeEnv(process.env.NODE_ENV) === "production") return configured;
+  // Packaged phone app origins. The WebView is not the Vite desk origin.
+  return [...new Set([...configured, "https://localhost", "http://localhost", "capacitor://localhost", "ionic://localhost", "http://localhost:5174", "http://127.0.0.1:5174"])];
+};
+
+const isPrivateHost = (hostname: string): boolean =>
+  hostname === "localhost" ||
+  hostname === "127.0.0.1" ||
+  hostname.startsWith("192.168.") ||
+  hostname.startsWith("10.") ||
+  /^172\.(1[6-9]|2\d|3[0-1])\./.test(hostname);
+
+/** Phone browsers and the installed app call from the PC's LAN address, which changes with Wi-Fi. */
+export const isAllowedCorsOrigin = (origin: string | undefined): boolean => {
+  if (!origin) return true;
+  if (env.corsOrigins.includes(origin)) return true;
+  if (parseNodeEnv(process.env.NODE_ENV) === "production") return false;
+  try {
+    const url = new URL(origin);
+    return (url.protocol === "http:" || url.protocol === "https:") && isPrivateHost(url.hostname);
+  } catch {
+    return false;
   }
-  return raw.split(",").map((s) => s.trim()).filter(Boolean);
 };
 
 export const env = {
@@ -80,6 +102,8 @@ export const env = {
    * never enabled by default, and production refuses to start with it on.
    */
   authSeedDemoUser: process.env.AUTH_SEED_DEMO_USER === "true",
+  /** Re-run every schema and demo-seed check on startup, even when nothing changed. */
+  dbForceBootChecks: process.env.DB_FORCE_BOOT_CHECKS === "true",
   reportEncryptionKey: readSecretOrValue(process.env.REPORT_ENCRYPTION_KEY, process.env.REPORT_ENCRYPTION_KEY_FILE) || "diaglab-dev-report-key-32chars!!",
   publicVerifyBaseUrl: process.env.PUBLIC_VERIFY_BASE_URL ?? "https://yourlab.com/verify",
   publicApiBaseUrl: process.env.PUBLIC_API_BASE_URL ?? "http://127.0.0.1:5000",

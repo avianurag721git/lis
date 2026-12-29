@@ -75,7 +75,7 @@ export const PhlebotomistLiveTracker = (): JSX.Element => {
           id: `phleb-${trip.id}`,
           lat: trip.lastLat,
           lng: trip.lastLng,
-          label: `Phlebotomist — ${trip.orderId.slice(0, 8)}`,
+          label: trip.phlebotomistName || "Collector",
           kind: "phleb"
         });
       }
@@ -116,10 +116,12 @@ export const PhlebotomistLiveTracker = (): JSX.Element => {
               <div>
                 <p className="font-medium flex items-center gap-2">
                   <Navigation className="h-4 w-4 text-primary" aria-hidden />
-                  Order {trip.orderId.slice(0, 8)}…
+                  {trip.phlebotomistName || "Collector"} · {trip.orderNumber || trip.patientName || "Home visit"}
                 </p>
                 <p className="text-sm text-muted-foreground mt-1">
+                  {trip.patientName ? `${trip.patientName} · ` : ""}
                   {trip.destinationAddress ?? "Address pending"}
+                  {trip.locationStale ? " · location stale" : ""}
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
                   Started {formatDateTime(trip.startedAt)}

@@ -1,0 +1,253 @@
+html,
+body,
+#root {
+  margin: 0;
+  width: 100%;
+  min-height: 100%;
+  background: #07151c;
+}
+
+body {
+  min-height: 100dvh;
+  overflow-x: hidden;
+}
+
+.mapp {
+  min-height: 100dvh;
+  background: #07151c;
+  color: #e7f4f1;
+  font-family: Figtree, Inter, system-ui, sans-serif;
+  padding-bottom: calc(108px + env(safe-area-inset-bottom));
+}
+
+.mapp-top {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px 12px;
+  background: rgba(7, 21, 28, 0.92);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.mapp-top h1 {
+  margin: 0;
+  font-size: 1.05rem;
+  letter-spacing: -0.02em;
+}
+
+.mapp-top p {
+  margin: 2px 0 0;
+  color: #8eaaa4;
+  font-size: 0.78rem;
+}
+
+.mapp-top a,
+.mapp-top button.linkish {
+  color: #5eead4;
+  background: none;
+  border: 0;
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.mapp-main {
+  padding: 14px 14px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mapp-nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  background: #0b1c24;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding-bottom: env(safe-area-inset-bottom);
+  z-index: 30;
+}
+
+.mapp-nav a {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 10px 4px 8px;
+  color: #8eaaa4;
+  text-decoration: none;
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
+.mapp-nav a.is-active {
+  color: #5eead4;
+}
+
+.mcard {
+  background: #10242d;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 16px;
+  padding: 14px;
+}
+
+.mcard h2 {
+  margin: 0 0 4px;
+  font-size: 1rem;
+}
+
+.mcard .meta {
+  color: #8eaaa4;
+  font-size: 0.82rem;
+  margin: 0 0 10px;
+}
+
+.mrow {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mbtn {
+  border: 0;
+  border-radius: 12px;
+  padding: 12px 14px;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+  background: #0f766e;
+  color: white;
+}
+
+.mbtn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+a.mbtn {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.mbtn.ghost {
+  background: transparent;
+  color: #e7f4f1;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.mbtn.warn {
+  background: #9f1239;
+}
+
+.mfield {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #07151c;
+  color: #e7f4f1;
+  padding: 12px 12px;
+  font: inherit;
+}
+
+.mchip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: rgba(94, 234, 212, 0.12);
+  color: #5eead4;
+}
+
+.mchip.bad {
+  background: rgba(244, 63, 94, 0.16);
+  color: #fda4af;
+}
+
+.mchip.warn {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+}
+
+.mnote {
+  color: #8eaaa4;
+  font-size: 0.85rem;
+}
+
+.mnote.err {
+  color: #fda4af;
+}
+
+.mnote.ok {
+  color: #5eead4;
+}
+
+.mlogin {
+  min-height: 100dvh;
+  width: 100%;
+  box-sizing: border-box;
+  background: #07151c;
+  color: #e7f4f1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: calc(24px + env(safe-area-inset-top)) 18px calc(32px + env(safe-area-inset-bottom));
+  font-family: Figtree, Inter, system-ui, sans-serif;
+}
+
+.mbtn.secondary {
+  background: transparent;
+  color: #5eead4;
+  border: 1px solid rgba(94, 234, 212, 0.45);
+}
+
+.mlogin h1 {
+  margin: 0 0 6px;
+  font-size: 1.7rem;
+}
+
+.mlogin form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.mlogin label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: #8eaaa4;
+}
+
+.mentry {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 0.88rem;
+}
+
+.mentry strong.bad {
+  color: #fda4af;
+}
+
+.mapp .leaflet-container {
+  height: 240px;
+  width: 100%;
+  border-radius: 14px;
+}

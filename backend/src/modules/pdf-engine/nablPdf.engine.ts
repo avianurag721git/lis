@@ -689,21 +689,22 @@ const drawResultRow = (doc: PDFKit.PDFDocument, e: LabResultEntryDto, y: number,
     width: col.unitW,
     lineBreak: false
   });
-  doc.fontSize(8).text(e.referenceRange && e.referenceRange !== "—" ? e.referenceRange : "", col.refX, y, {
+  const refText = e.referenceRange && e.referenceRange !== "—" ? e.referenceRange : "";
+  doc.fontSize(7).text(refText, col.refX, y, {
     width: col.refW,
-    lineBreak: false
+    lineGap: 1
   });
+  const refHeight = refText ? doc.heightOfString(refText, { width: col.refW, lineGap: 1 }) : 10;
   if (showMethod) {
     // Never print an invented method on a signed report; blank when the lab has not configured one.
     const meth = (e.methodology ?? "").trim();
     doc.fontSize(7).fillColor("#555").text(meth, col.methodX, y + 0.5, {
-      width: col.methodW,
-      lineBreak: false
+      width: col.methodW
     });
     doc.fillColor("#000");
   }
   resetFlow(doc);
-  return y + 14;
+  return y + Math.max(14, refHeight + 4);
 };
 
 const drawTestBlock = (
@@ -733,8 +734,27 @@ const drawTestBlock = (
   drawColumnHeaders(doc, ctx);
 
   for (const e of reportable) {
-    ensureTableRowSpace(doc, 16, ctx);
+    const refText = e.referenceRange && e.referenceRange !== "—" ? e.referenceRange : "";
+    doc.fontSize(7);
+    const needed = Math.max(16, (refText ? doc.heightOfString(refText, { width: 120, lineGap: 1 }) : 10) + 6);
+    ensureTableRowSpace(doc, needed, ctx);
     doc.y = drawResultRow(doc, e, doc.y, ctx);
+  }
+
+  if (ctx.layout.table.showTestInterpretation && result.testInterpretation?.trim()) {
+    ensureContentSpace(doc, 40, ctx);
+    doc.moveDown(0.35);
+    leftText(doc, "Interpretation :", {
+      font: "Helvetica-Bold",
+      fontSize: 8,
+      color: "#0b5cab"
+    });
+    leftText(doc, result.testInterpretation.trim(), {
+      font: "Helvetica",
+      fontSize: 7,
+      color: "#111",
+      lineGap: 1
+    });
   }
 
   if (ctx.detailed && result.technicianNote?.trim()) {

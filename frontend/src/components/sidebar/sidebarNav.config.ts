@@ -148,6 +148,12 @@ export const SIDEBAR_NAV_GROUPS: SidebarNavGroup[] = [
         matchPaths: ["/patients", "/orders"]
       },
       {
+        to: "/dispatch",
+        label: "Home collection dispatch",
+        icon: Truck,
+        requiredPermission: "ORDER_CREATE"
+      },
+      {
         to: "/phlebotomy",
         label: "Phlebotomy & Logistics",
         icon: Truck,

@@ -8,6 +8,7 @@ import {
 import { clearProductionSeedData } from "./clearSeedData";
 import { seedProductionTenants } from "./seedTenants";
 import { seedProductionCatalog } from "./seedCatalog";
+import { installProductionReportCatalog } from "../../modules/catalog/productionReportCatalog";
 import { seedProductionClinical, seedCityLabsMinimal } from "./seedClinical";
 import { seedProductionInventoryQc } from "./seedInventoryQc";
 import { seedProductionExtended } from "./seedExtended";
@@ -52,12 +53,14 @@ export const runProductionSeed = async (options: RunProductionSeedOptions = {}):
     const demoUsers = await seedQaDemoUsers(DEMO_TENANT_ID, demoPassword);
     seedLog.count("User", 6);
     await seedProductionCatalog(DEMO_TENANT_ID);
+    await installProductionReportCatalog(DEMO_TENANT_ID);
     await seedQaB2BFranchisee(DEMO_TENANT_ID);
     await seedQaPathologistProfile(DEMO_TENANT_ID, demoUsers.pathologist);
     seedLog.step("Demo Lab", "catalog + B2B wallet + pathologist signature");
   }
 
   const catalog = await seedProductionCatalog(APOLLO_TENANT_ID);
+  await installProductionReportCatalog(APOLLO_TENANT_ID);
   await seedProductionClinical(APOLLO_TENANT_ID, catalog, users);
   await seedProductionInventoryQc(APOLLO_TENANT_ID, users.labTech);
   await seedProductionExtended(APOLLO_TENANT_ID, catalog, users);

@@ -390,12 +390,34 @@ export const seedProductionCatalog = async (tenantId: string): Promise<CatalogSe
       const depId = await upsertDepartment(testSpec.department);
       const testId = await upsertTest(depId, testSpec);
       testIds[testSpec.code] = testId;
+      // Keep an already configured report panel intact. A later seed must not reattach
+      // textbook parameters that the sample-report catalog has replaced.
+      const assignedBefore = Number(
+        (
+          await client.query(
+            `SELECT COUNT(*)::int AS n FROM test_parameter_assignments WHERE tenant_id = $1 AND test_id = $2`,
+            [tenantId, testId]
+          )
+        ).rows[0]?.n ?? 0
+      );
       for (const param of testSpec.parameters) {
+        if (assignedBefore > 0) {
+          const alreadyAssigned = (
+            await client.query(
+              `SELECT 1 FROM parameters p
+               JOIN test_parameter_assignments a ON a.parameter_id = p.id AND a.tenant_id = p.tenant_id
+               WHERE p.tenant_id = $1 AND a.test_id = $2 AND p.name = $3
+               LIMIT 1`,
+              [tenantId, testId, param.name]
+            )
+          ).rows[0];
+          if (!alreadyAssigned) continue;
+        }
         const { id: paramId, created } = await upsertParameter(param, testId);
         await client.query(
           `INSERT INTO test_parameter_assignments (id, tenant_id, test_id, parameter_id, sort_index)
            VALUES ($1,$2,$3,$4,$5)
-           ON CONFLICT (tenant_id, test_id, parameter_id) DO UPDATE SET sort_index = EXCLUDED.sort_index`,
+           ON CONFLICT (tenant_id, test_id, parameter_id) DO NOTHING`,
           [randomUUID(), tenantId, testId, paramId, param.sort]
         );
         // Reference ranges are lab-owned once created; re-running the seed never overwrites them.

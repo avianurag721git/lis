@@ -73,6 +73,8 @@ export const OrderBookingForm = (): JSX.Element => {
   const [cart, setCart] = useState<CartLine[]>([]);
 
   const [collectionType, setCollectionType] = useState<CollectionType>("WALK_IN");
+  const [collectionAddress, setCollectionAddress] = useState("");
+  const [preferredCollectionTime, setPreferredCollectionTime] = useState("");
   const [franchiseeId, setFranchiseeId] = useState("");
   const [franchisees, setFranchisees] = useState<B2BFranchisee[]>([]);
   const [referralDoctor, setReferralDoctor] = useState<ReferralDoctor | null>(null);
@@ -325,12 +327,21 @@ export const OrderBookingForm = (): JSX.Element => {
       setError("Please add at least one test or package to the cart before booking.");
       return;
     }
+    if (collectionType === "HOME_COLLECTION" && collectionAddress.trim().length < 5) {
+      setError("Enter the home-collection address so the collector can be routed.");
+      return;
+    }
     setBusy(true);
     setError("");
     setStatus("");
     try {
       const bookPayload: Parameters<typeof ordersApi.book>[0] = {
         collectionType,
+        collectionAddress: collectionType === "HOME_COLLECTION" ? collectionAddress.trim() : null,
+        preferredCollectionTime:
+          collectionType === "HOME_COLLECTION" && preferredCollectionTime
+            ? new Date(preferredCollectionTime).toISOString()
+            : null,
         franchiseeId: collectionType === "B2B_FRANCHISEE" ? franchiseeId || null : null,
         referredDoctor: referralDoctor?.name ?? null,
         referralDoctorId: referralDoctor?.id ?? null,
@@ -374,6 +385,8 @@ export const OrderBookingForm = (): JSX.Element => {
       setNewAge("");
       setNewAgeUnit("YEARS");
       setCollectionType("WALK_IN");
+      setCollectionAddress("");
+      setPreferredCollectionTime("");
       setFranchiseeId("");
       setReferralDoctor(null);
       setOcrDoctorName("");
@@ -649,6 +662,30 @@ export const OrderBookingForm = (): JSX.Element => {
                     <option value="B2B_FRANCHISEE">B2B franchisee</option>
                   </select>
                 </label>
+                {collectionType === "HOME_COLLECTION" ? (
+                  <>
+                    <label className="form-label">
+                      Visit address
+                      <input
+                        className="form-control"
+                        value={collectionAddress}
+                        onChange={(e) => setCollectionAddress(e.target.value)}
+                        placeholder="House, street, area, city"
+                        required
+                        minLength={5}
+                      />
+                    </label>
+                    <label className="form-label">
+                      Preferred time
+                      <input
+                        className="form-control"
+                        type="datetime-local"
+                        value={preferredCollectionTime}
+                        onChange={(e) => setPreferredCollectionTime(e.target.value)}
+                      />
+                    </label>
+                  </>
+                ) : null}
                 {collectionType === "B2B_FRANCHISEE" ? (
                   <label className="form-label">
                     Franchisee

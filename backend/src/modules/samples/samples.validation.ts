@@ -4,7 +4,8 @@ export const collectSampleSchema = z.object({
   body: z
     .object({
       sampleId: z.string().uuid().optional(),
-      barcode: z.string().trim().min(3).optional()
+      barcode: z.string().trim().min(3).optional(),
+      phoneTail: z.string().regex(/^\d{4}$/).optional()
     })
     .refine((b) => Boolean(b.sampleId || b.barcode), { message: "sampleId or barcode required" })
 });
@@ -38,6 +39,7 @@ export const recollectSampleSchema = z.object({
 
 export const rapidScanSchema = z.object({
   body: z.object({
-    barcode: z.string().trim().min(3)
+    barcode: z.string().trim().min(3),
+    phoneTail: z.string().regex(/^\d{4}$/).optional()
   })
 });

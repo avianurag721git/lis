@@ -89,6 +89,7 @@ export type LivePipeline = {
   }>;
   phlebotomists: Array<{
     userId: string;
+    name?: string;
     activeCollections: number;
     lastCollectedAt: string | null;
   }>;
@@ -294,6 +295,56 @@ export const lisAnalyticsService = {
     };
   },
 
+  async tatOverdue(tenantId: string): Promise<{
+    slaHours: number;
+    orders: Array<{
+      orderId: string;
+      orderNumber: string;
+      patientName: string;
+      testName: string;
+      collectedAt: string;
+      hoursOpen: number;
+      slaHours: number;
+    }>;
+  }> {
+    ensurePg();
+    const slaHours = env.tatSlaHours;
+    const rows = await db.query(
+      `SELECT o.id AS order_id,
+              o.order_number,
+              p.name AS patient_name,
+              t.name AS test_name,
+              MIN(s.collected_at) AS collected_at,
+              EXTRACT(EPOCH FROM (NOW() - MIN(s.collected_at))) / 3600.0 AS hours_open,
+              COALESCE(t.turnaround_hours, $2) AS sla_hours
+         FROM lab_results lr
+         JOIN order_bookings o ON o.id = lr.order_id AND o.tenant_id = lr.tenant_id
+         JOIN patients p ON p.id = lr.patient_id AND p.tenant_id = lr.tenant_id
+         JOIN tests t ON t.id = lr.test_id AND t.tenant_id = lr.tenant_id
+         JOIN samples s ON s.order_id = o.id AND s.tenant_id = o.tenant_id AND s.collected_at IS NOT NULL
+        WHERE lr.tenant_id = $1
+          AND lr.status IN ('PENDING', 'PROCESSING', 'DRAFT', 'TECHNICIAN_APPROVED')
+          AND o.status <> 'CANCELLED'
+        GROUP BY o.id, o.order_number, p.name, t.name, t.turnaround_hours
+       HAVING EXTRACT(EPOCH FROM (NOW() - MIN(s.collected_at))) / 3600.0 > COALESCE(t.turnaround_hours, $2)
+        ORDER BY hours_open DESC
+        LIMIT 40`,
+      [tenantId, slaHours]
+    );
+    return {
+      slaHours,
+      orders: rows.rows.map((r: { order_id: string; order_number: string; patient_name: string; test_name: string; collected_at: Date; hours_open: number; sla_hours: number }) => ({
+        orderId: r.order_id,
+        orderNumber: r.order_number,
+        patientName: r.patient_name,
+        testName: r.test_name,
+        collectedAt: new Date(r.collected_at).toISOString(),
+        hoursOpen: Math.round(Number(r.hours_open) * 10) / 10,
+        slaHours: Number(r.sla_hours)
+      }))
+    };
+  },
+
   async sampleRejections(tenantId: string): Promise<SampleRejectionMetrics> {
     ensurePg();
     const totals = await db.query(
@@ -401,14 +452,16 @@ export const lisAnalyticsService = {
     );
 
     const phleb = await db.query(
-      `SELECT collected_by_user_id AS user_id,
+      `SELECT s.collected_by_user_id AS user_id,
+              COALESCE(u.name, s.collected_by_user_id) AS user_name,
               COUNT(*)::int AS active_collections,
-              MAX(collected_at) AS last_collected_at
-       FROM samples
-       WHERE tenant_id = $1
-         AND collected_by_user_id IS NOT NULL
-         AND collected_at >= NOW() - INTERVAL '1 day'
-       GROUP BY collected_by_user_id
+              MAX(s.collected_at) AS last_collected_at
+       FROM samples s
+       LEFT JOIN auth_users u ON u.id = s.collected_by_user_id AND u.tenant_id = s.tenant_id
+       WHERE s.tenant_id = $1
+         AND s.collected_by_user_id IS NOT NULL
+         AND s.collected_at >= NOW() - INTERVAL '1 day'
+       GROUP BY s.collected_by_user_id, u.name
        ORDER BY active_collections DESC
        LIMIT 20`,
       [tenantId]
@@ -426,6 +479,7 @@ export const lisAnalyticsService = {
       })),
       phlebotomists: phleb.rows.map((r: any) => ({
         userId: r.user_id,
+        name: r.user_name as string,
         activeCollections: Number(r.active_collections),
         lastCollectedAt: r.last_collected_at ? new Date(r.last_collected_at).toISOString() : null
       })),

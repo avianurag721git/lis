@@ -5420,9 +5420,14 @@ input[type="number"]::-webkit-inner-spin-button {
   }
 
   .login-brand {
-    min-height: 38vh;
-    padding: 1.5rem 1.35rem 2rem;
-    align-items: flex-end;
+    min-height: 0;
+    padding: 1.1rem 1.2rem 1.15rem;
+    align-items: flex-start;
+  }
+
+  .login-brand__lede,
+  .login-brand__kicker {
+    display: none;
   }
 
   .login-brand__title {

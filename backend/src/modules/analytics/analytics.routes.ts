@@ -11,7 +11,8 @@ import {
   getLivePipeline,
   getReferralDoctors,
   getSampleRejections,
-  getTatMetrics
+  getTatMetrics,
+  getTatOverdue
 } from "./analytics.controller";
 import { dashboardQuerySchema } from "./analytics.validation";
 
@@ -36,6 +37,7 @@ analyticsRouter.get(
 );
 analyticsRouter.get("/executive-summary", ...authed, requirePermission("ANALYTICS_VIEW"), getExecutiveSummary);
 analyticsRouter.get("/tat-metrics", ...authed, requirePermission("ANALYTICS_VIEW"), getTatMetrics);
+analyticsRouter.get("/tat-overdue", ...authed, requirePermission("ANALYTICS_VIEW"), getTatOverdue);
 analyticsRouter.get("/sample-rejections", ...authed, requirePermission("ANALYTICS_VIEW"), getSampleRejections);
 analyticsRouter.get("/live-pipeline", ...authed, requirePermission("ANALYTICS_VIEW"), getLivePipeline);
 

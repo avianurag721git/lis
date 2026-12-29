@@ -8,7 +8,8 @@
   },
   "workspaces": [
     "backend",
-    "frontend"
+    "frontend",
+    "mobile"
   ],
   "scripts": {
     "dev": "concurrently \"npm run dev --workspace backend\" \"npm run dev --workspace frontend\"",
@@ -22,7 +23,8 @@
     "test:e2e:ui": "playwright test --ui",
     "typecheck": "npm run build --workspace backend && npx tsc -b frontend --pretty false",
     "dev:backend": "npm run dev --workspace backend",
-    "dev:frontend": "npm run dev --workspace frontend"
+    "dev:frontend": "npm run dev --workspace frontend",
+    "dev:mobile": "npm run dev --workspace mobile"
   },
   "devDependencies": {
     "concurrently": "^10.0.6",

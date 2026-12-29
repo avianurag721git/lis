@@ -16,6 +16,10 @@ export type HomeCollectionTrip = {
   lastLocationAt: string | null;
   startedAt: string;
   completedAt: string | null;
+  phlebotomistName?: string | null;
+  orderNumber?: string | null;
+  patientName?: string | null;
+  locationStale?: boolean;
 };
 
 export type PublicTrackPayload = {

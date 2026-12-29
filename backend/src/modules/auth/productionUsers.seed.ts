@@ -42,16 +42,18 @@ export const seedProductionAuthUsers = async (password: string = SEED_PASSWORD):
   });
   ids.superAdmin = superAdmin.id;
 
-  for (const spec of PRODUCTION_USERS) {
-    const user = await upsertSeedUser({
-      tenantId: spec.tenantId,
-      name: spec.name,
-      email: spec.email,
-      password,
-      role: spec.role
-    });
-    ids[spec.key] = user.id;
-  }
+  await Promise.all(
+    PRODUCTION_USERS.map(async (spec) => {
+      const user = await upsertSeedUser({
+        tenantId: spec.tenantId,
+        name: spec.name,
+        email: spec.email,
+        password,
+        role: spec.role
+      });
+      ids[spec.key] = user.id;
+    })
+  );
 
   return ids;
 };

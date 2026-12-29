@@ -1,0 +1,11 @@
+{
+  "name": "DiagLab",
+  "short_name": "DiagLab",
+  "description": "Laboratory information system desk app.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#07151c",
+  "theme_color": "#0f766e",
+  "icons": []
+}

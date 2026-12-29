@@ -362,7 +362,7 @@ export const TenantSettingsPage = (): JSX.Element => {
 
                 <div className="sm:col-span-2">
                   <label className="text-xs font-medium text-slate-300 block mb-1" htmlFor="tenant-setting-7">
-                    Physical Facility Address
+                    Physical Facility Address *
                   </label>
                   <input id="tenant-setting-7"
                     value={labAddress}
@@ -370,6 +370,9 @@ export const TenantSettingsPage = (): JSX.Element => {
                     placeholder="100 Main Street, Suite 400, Mumbai / New York"
                     className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
                   />
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Shown on reports and required for the Primary location setup step (along with Place of Supply below).
+                  </p>
                 </div>
 
                 <div>
@@ -530,13 +533,16 @@ export const TenantSettingsPage = (): JSX.Element => {
                 </div>
 
                 <div className="sm:col-span-2">
-                  <label className="text-xs font-medium text-slate-300 block mb-1" htmlFor="tenant-setting-21">Place of Supply (State / UT)</label>
+                  <label className="text-xs font-medium text-slate-300 block mb-1" htmlFor="tenant-setting-21">Place of Supply (State / UT) *</label>
                   <input id="tenant-setting-21"
                     value={placeOfSupply}
                     onChange={(e) => setPlaceOfSupply(e.target.value)}
                     placeholder="e.g. Maharashtra (27)"
                     className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100"
                   />
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Required for tax invoices and the Primary location setup step (along with Physical Facility Address above).
+                  </p>
                 </div>
               </div>
             </div>

@@ -31,7 +31,7 @@ logisticsRouter.get(
   "/trips/active",
   authenticate,
   requireTenant,
-  requirePermission("SAMPLE_COLLECT", "SAMPLE_RECEIVE", "ORDER_CREATE"),
+  requirePermission("SAMPLE_COLLECT", "SAMPLE_RECEIVE", "ORDER_CREATE", "ANALYTICS_VIEW"),
   listActiveTrips
 );
 logisticsRouter.get(

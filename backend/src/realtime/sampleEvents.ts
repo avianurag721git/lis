@@ -1,7 +1,7 @@
 import { Server as HttpServer } from "http";
 import { Server } from "socket.io";
 import { logger } from "../common/logger/logger";
-import { env } from "../config/env";
+import { env, isAllowedCorsOrigin } from "../config/env";
 import { Sample } from "../modules/orders/orders.types";
 import { db } from "../database/postgres";
 import { registerPhlebotomistTracking } from "./phlebotomistTracking";
@@ -14,7 +14,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export const initRealtime = (httpServer: HttpServer): Server => {
   io = new Server(httpServer, {
     cors: {
-      origin: env.corsOrigins,
+      origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
+        callback(null, isAllowedCorsOrigin(origin));
+      },
       methods: ["GET", "POST"]
     }
   });

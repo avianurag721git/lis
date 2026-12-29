@@ -37,7 +37,8 @@ export const createTestSchema = z.object({
     priceMinor: z.number().int().min(0).optional(),
     sampleType: z.string().min(1).max(60).optional(),
     tubeColor: z.string().min(1).max(40).optional(),
-    turnaroundHours: z.number().int().min(1).max(2160).optional().nullable()
+    turnaroundHours: z.number().int().min(1).max(2160).optional().nullable(),
+    interpretation: z.string().max(4000).optional().nullable()
   })
 });
 
@@ -50,6 +51,7 @@ export const updateTestSchema = z.object({
     tubeColor: z.string().min(1).max(40).optional(),
     isActive: z.boolean().optional(),
     turnaroundHours: z.number().int().min(1).max(2160).optional().nullable(),
+    interpretation: z.string().max(4000).optional().nullable(),
     priceChangeReason: z.string().trim().max(200).optional()
   })
 });
@@ -103,7 +105,8 @@ export const createParameterSchema = z.object({
       criticalLow: z.number().nullable().optional(),
       criticalHigh: z.number().nullable().optional(),
       methodology: z.string().max(200).optional().nullable(),
-      analyzerCode: z.string().max(80).optional().nullable()
+      analyzerCode: z.string().max(80).optional().nullable(),
+      referenceText: z.string().max(2000).optional().nullable()
     })
     .refine(
       (b) => b.criticalLow == null || b.criticalHigh == null || b.criticalLow < b.criticalHigh,
@@ -124,6 +127,7 @@ export const createParameterForTestSchema = z.object({
       criticalHigh: z.number().nullable().optional(),
       methodology: z.string().max(200).optional().nullable(),
       analyzerCode: z.string().max(80).optional().nullable(),
+      referenceText: z.string().max(2000).optional().nullable(),
       sortIndex: z.number().int().min(0).max(1000).optional(),
       reuseExisting: z.boolean().optional(),
       ranges: z.array(rangeRuleBody).optional()
@@ -147,7 +151,8 @@ export const saveParameterStudioSchema = z.object({
         criticalLow: z.number().nullable().optional(),
         criticalHigh: z.number().nullable().optional(),
         methodology: z.string().max(200).nullable().optional(),
-        analyzerCode: z.string().max(80).nullable().optional()
+        analyzerCode: z.string().max(80).nullable().optional(),
+        referenceText: z.string().max(2000).nullable().optional()
       })
       .refine(
         (b) => b.criticalLow == null || b.criticalHigh == null || b.criticalLow < b.criticalHigh,

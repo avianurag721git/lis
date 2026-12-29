@@ -31,6 +31,10 @@ const mapOrder = (r: any): OrderBooking => ({
   orderNumber: r.order_number,
   patientId: r.patient_id,
   collectionType: r.collection_type,
+  collectionAddress: (r.collection_address as string | null) ?? null,
+  preferredCollectionTime: r.preferred_collection_time ? new Date(r.preferred_collection_time).toISOString() : null,
+  assignedPhlebotomistId: (r.assigned_phlebotomist_id as string | null) ?? null,
+  assignedPhlebotomistName: (r.assigned_phlebotomist_name as string | null) ?? null,
   franchiseeId: r.franchisee_id,
   referredDoctor: r.referred_doctor ?? null,
   paymentStatus: r.payment_status ?? "UNPAID",
@@ -265,6 +269,14 @@ export const ordersService = {
     if (!input.items?.length) {
       throw new AppError("At least one order item is required", HTTP_STATUS.BAD_REQUEST, "ITEMS_REQUIRED");
     }
+    const collectionAddress = input.collectionAddress?.trim() || null;
+    if (input.collectionType === "HOME_COLLECTION" && !collectionAddress) {
+      throw new AppError("Home collection needs the visit address", HTTP_STATUS.BAD_REQUEST, "COLLECTION_ADDRESS_REQUIRED");
+    }
+    const preferredRaw = input.preferredCollectionTime?.trim() || "";
+    const preferredDate = preferredRaw ? new Date(preferredRaw) : null;
+    const preferredCollectionTime =
+      preferredDate && !Number.isNaN(preferredDate.getTime()) ? preferredDate.toISOString() : null;
     if (idempotencyKey) {
       const replay = await loadOrderByIdempotencyKey(db, tenantId, idempotencyKey);
       if (replay) return { ...replay, replayed: true };
@@ -345,8 +357,9 @@ export const ordersService = {
         `INSERT INTO order_bookings
          (id, tenant_id, order_number, patient_id, collection_type, franchisee_id,
           subtotal_minor, tax_minor, discount_minor, net_amount_minor, status, created_by_user_id,
-          referred_doctor, referral_doctor_id, payment_status, tax_rate_percent, idempotency_key)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'BOOKED',$11,$12,$13,$14,$15,$16)`,
+          referred_doctor, referral_doctor_id, payment_status, tax_rate_percent, idempotency_key,
+          collection_address, preferred_collection_time)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'BOOKED',$11,$12,$13,$14,$15,$16,$17,$18)`,
         [
           orderId,
           tenantId,
@@ -363,7 +376,9 @@ export const ordersService = {
           referralDoctorId,
           paymentStatus,
           taxRate,
-          idempotencyKey ?? null
+          idempotencyKey ?? null,
+          input.collectionType === "HOME_COLLECTION" ? collectionAddress : null,
+          input.collectionType === "HOME_COLLECTION" ? preferredCollectionTime : null
         ]
       );
 
@@ -481,7 +496,10 @@ export const ordersService = {
     };
   },
 
-  async listHomeCollection(tenantId: string): Promise<
+  async listHomeCollection(
+    tenantId: string,
+    viewer?: { userId: string; role: string }
+  ): Promise<
     Array<{
       order: OrderBooking;
       patientName: string;
@@ -491,14 +509,27 @@ export const ordersService = {
     }>
   > {
     ensurePg();
+    const role = viewer?.role?.toUpperCase() ?? "";
+    const mineOnly = role === "PHLEBOTOMIST";
     const orders = await db.query(
-      `SELECT o.*, p.name AS patient_name, p.phone AS patient_phone, o.collection_address
+      `SELECT o.*, p.name AS patient_name, p.phone AS patient_phone, o.collection_address,
+              u.name AS assigned_phlebotomist_name
        FROM order_bookings o
        JOIN patients p ON p.id = o.patient_id AND p.tenant_id = o.tenant_id
+       LEFT JOIN auth_users u ON u.id = o.assigned_phlebotomist_id AND u.tenant_id = o.tenant_id
        WHERE o.tenant_id = $1 AND o.collection_type = 'HOME_COLLECTION' AND o.status IN ('BOOKED', 'IN_PROGRESS')
-       ORDER BY o.created_at DESC
+         AND EXISTS (
+           SELECT 1 FROM samples s
+            WHERE s.tenant_id = o.tenant_id AND s.order_id = o.id AND s.status = 'PENDING_COLLECTION'
+         )
+         AND (
+           $2::boolean = FALSE
+           OR o.assigned_phlebotomist_id IS NULL
+           OR o.assigned_phlebotomist_id = $3
+         )
+       ORDER BY o.preferred_collection_time ASC NULLS LAST, o.created_at DESC
        LIMIT 100`,
-      [tenantId]
+      [tenantId, mineOnly, viewer?.userId ?? null]
     );
     const out = [];
     for (const row of orders.rows) {
@@ -515,6 +546,87 @@ export const ordersService = {
       });
     }
     return out;
+  },
+
+  async listCollectors(tenantId: string): Promise<Array<{ id: string; name: string; email: string }>> {
+    ensurePg();
+    const result = await db.query(
+      `SELECT id, name, email
+         FROM auth_users
+        WHERE tenant_id = $1
+          AND upper(role) = 'PHLEBOTOMIST'
+          AND COALESCE(is_active, TRUE) = TRUE
+        ORDER BY name ASC`,
+      [tenantId]
+    );
+    return result.rows.map((row) => ({
+      id: row.id as string,
+      name: row.name as string,
+      email: row.email as string
+    }));
+  },
+
+  async assignCollector(
+    tenantId: string,
+    orderId: string,
+    input: {
+      phlebotomistUserId: string | null;
+      preferredCollectionTime?: string | null;
+      collectionAddress?: string | null;
+    }
+  ): Promise<OrderBooking> {
+    ensurePg();
+    const order = (
+      await db.query(
+        `SELECT id, collection_type, status FROM order_bookings WHERE tenant_id = $1 AND id = $2`,
+        [tenantId, orderId]
+      )
+    ).rows[0] as { id: string; collection_type: string; status: string } | undefined;
+    if (!order) throw new AppError("Order not found", HTTP_STATUS.NOT_FOUND, "ORDER_NOT_FOUND");
+    if (order.collection_type !== "HOME_COLLECTION") {
+      throw new AppError("Only home-collection visits can be assigned", HTTP_STATUS.BAD_REQUEST, "NOT_HOME_COLLECTION");
+    }
+    if (order.status === "CANCELLED" || order.status === "COMPLETED") {
+      throw new AppError("This visit can no longer be assigned", HTTP_STATUS.CONFLICT, "ORDER_CLOSED");
+    }
+
+    if (input.phlebotomistUserId) {
+      const collector = await db.query(
+        `SELECT id FROM auth_users
+          WHERE tenant_id = $1 AND id = $2 AND upper(role) = 'PHLEBOTOMIST' AND COALESCE(is_active, TRUE) = TRUE`,
+        [tenantId, input.phlebotomistUserId]
+      );
+      if (!collector.rows[0]) {
+        throw new AppError("Collector not found", HTTP_STATUS.NOT_FOUND, "COLLECTOR_NOT_FOUND");
+      }
+    }
+
+    const preferredRaw = input.preferredCollectionTime?.trim() || "";
+    const preferredDate = preferredRaw ? new Date(preferredRaw) : null;
+    const preferredIso =
+      preferredDate && !Number.isNaN(preferredDate.getTime()) ? preferredDate.toISOString() : null;
+    const address = input.collectionAddress?.trim() || null;
+
+    const updated = await db.query(
+      `UPDATE order_bookings
+          SET assigned_phlebotomist_id = $3,
+              assigned_at = CASE WHEN $3::text IS NULL THEN NULL ELSE NOW() END,
+              preferred_collection_time = COALESCE($4::timestamptz, preferred_collection_time),
+              collection_address = COALESCE($5, collection_address),
+              updated_at = NOW()
+        WHERE tenant_id = $1 AND id = $2
+        RETURNING *`,
+      [tenantId, orderId, input.phlebotomistUserId, preferredIso, address]
+    );
+    const name = input.phlebotomistUserId
+      ? (
+          await db.query(`SELECT name FROM auth_users WHERE tenant_id = $1 AND id = $2`, [
+            tenantId,
+            input.phlebotomistUserId
+          ])
+        ).rows[0]?.name
+      : null;
+    return mapOrder({ ...updated.rows[0], assigned_phlebotomist_name: name ?? null });
   },
 
   async getPipeline(tenantId: string, orderId: string) {
@@ -635,7 +747,11 @@ export const samplesService = {
     return result.rows[0] ? mapSample(result.rows[0]) : null;
   },
 
-  async collect(tenantId: string, userId: string, input: { sampleId?: string; barcode?: string }): Promise<Sample> {
+  async collect(
+    tenantId: string,
+    userId: string,
+    input: { sampleId?: string; barcode?: string; phoneTail?: string }
+  ): Promise<Sample> {
     ensurePg();
     const sample = input.sampleId
       ? (
@@ -653,6 +769,31 @@ export const samplesService = {
     }
     if (sample.status !== "PENDING_COLLECTION" && sample.status !== "COLLECTED") {
       throw new AppError(`Cannot collect sample in status ${sample.status}`, HTTP_STATUS.CONFLICT, "INVALID_SAMPLE_STATUS");
+    }
+
+    const visit = await db.query(
+      `SELECT o.collection_type, o.assigned_phlebotomist_id, p.phone
+         FROM order_bookings o
+         JOIN patients p ON p.id = o.patient_id AND p.tenant_id = o.tenant_id
+        WHERE o.tenant_id = $1 AND o.id = $2`,
+      [tenantId, sample.order_id]
+    );
+    const visitRow = visit.rows[0] as
+      | { collection_type: string; assigned_phlebotomist_id: string | null; phone: string | null }
+      | undefined;
+    if (visitRow?.collection_type === "HOME_COLLECTION") {
+      if (visitRow.assigned_phlebotomist_id && visitRow.assigned_phlebotomist_id !== userId) {
+        throw new AppError("This visit is assigned to another collector", HTTP_STATUS.FORBIDDEN, "VISIT_ASSIGNED_ELSEWHERE");
+      }
+      const tail = (input.phoneTail ?? "").replace(/\D/g, "");
+      const phoneDigits = (visitRow.phone ?? "").replace(/\D/g, "");
+      if (tail.length !== 4 || !phoneDigits.endsWith(tail)) {
+        throw new AppError(
+          "Confirm the patient's identity with the last 4 digits of the registered mobile",
+          HTTP_STATUS.BAD_REQUEST,
+          "PHONE_TAIL_REQUIRED"
+        );
+      }
     }
 
     const updated = await db.query(
@@ -791,7 +932,7 @@ export const samplesService = {
   async rapidScan(
     tenantId: string,
     userId: string,
-    input: { barcode: string }
+    input: { barcode: string; phoneTail?: string }
   ): Promise<{
     sample: Sample;
     action: "COLLECTED" | "RECEIVED_AND_PROCESSING" | "ALREADY_IN_LAB";
@@ -816,7 +957,10 @@ export const samplesService = {
     let action: "COLLECTED" | "RECEIVED_AND_PROCESSING" | "ALREADY_IN_LAB";
 
     if (existing.status === "PENDING_COLLECTION") {
-      sample = await this.collect(tenantId, userId, { barcode });
+      sample = await this.collect(tenantId, userId, {
+        barcode,
+        ...(input.phoneTail ? { phoneTail: input.phoneTail } : {})
+      });
       action = "COLLECTED";
     } else if (existing.status === "COLLECTED" || existing.status === "IN_TRANSIT") {
       sample = await this.receive(tenantId, userId, { barcode, accept: true });

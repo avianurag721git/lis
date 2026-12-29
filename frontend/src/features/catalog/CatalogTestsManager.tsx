@@ -20,7 +20,7 @@ const rupees = formatRupees;
 const inputCls =
   "w-full rounded-lg border border-border bg-canvas-subtle/60 px-3 py-2 text-sm text-foreground shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/35 disabled:opacity-50";
 
-type EditState = { test: CatalogTestRow; price: string; reason: string; tat: string; error: string };
+type EditState = { test: CatalogTestRow; price: string; reason: string; tat: string; interpretation: string; error: string };
 
 export const CatalogTestsManager = ({ departments }: { departments: Department[] }): JSX.Element => {
   const qc = useQueryClient();
@@ -70,14 +70,14 @@ export const CatalogTestsManager = ({ departments }: { departments: Department[]
     onSuccess: async (r) => {
       setNotice({
         kind: "ok",
-        text: `Starter catalog: ${r.testsCreated} test(s) added, ${r.testsSkipped} already present. Set a price for each new test before booking.`
+        text: `Report catalog: ${r.testsCreated} test(s) added, ${r.parametersCreated} parameter(s) added, ${r.testsUpdated ?? 0} test(s) completed. Review ranges and prices before booking.`
       });
       await refresh();
     },
     onError: async (e) => {
       setNotice({
         kind: "error",
-        text: `${apiErrorMessage(e, "Could not install the starter catalog.")} The list below shows what is installed; installing again only adds missing tests.`
+        text: `${apiErrorMessage(e, "Could not install the report catalog.")} The list below shows what is installed. Installing again realigns the sample-report panels.`
       });
       await refresh();
     }
@@ -106,6 +106,7 @@ export const CatalogTestsManager = ({ departments }: { departments: Department[]
       return catalogApi.updateTest(s.test.id, {
         priceMinor,
         turnaroundHours: tat,
+        interpretation: s.interpretation.trim() || null,
         ...(s.reason.trim() ? { priceChangeReason: s.reason.trim() } : {})
       });
     },
@@ -151,15 +152,15 @@ export const CatalogTestsManager = ({ departments }: { departments: Department[]
           data-testid="install-starter-catalog"
         >
           <PackagePlus className="h-4 w-4" aria-hidden />
-          {starter.isPending ? "Installing…" : "Install starter catalog"}
+          {starter.isPending ? "Installing…" : "Install report catalog"}
         </button>
       </div>
 
       {catalogEmpty && (
         <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm" role="status">
-          Your catalog is empty. Create departments and tests below, or install the optional starter catalog
-          (7 common tests: CBC, fasting glucose, LFT, KFT, lipid profile, thyroid profile, electrolytes) with
-          adult reference ranges. Starter tests are added without a price — review ranges and set prices before use.
+          Your catalog is empty. Create departments and tests below, or install the report catalog
+          (CBC, LFT, KFT, lipid, thyroid, random sugar, electrolytes, blood group, Widal and related tests)
+          with the parameters, methods and reference ranges used on production reports. Review ranges and prices before use.
         </div>
       )}
 
@@ -306,6 +307,7 @@ export const CatalogTestsManager = ({ departments }: { departments: Department[]
                             price: t.priceMinor > 0 ? (t.priceMinor / 100).toFixed(2) : "",
                             reason: "",
                             tat: t.turnaroundHours ? String(t.turnaroundHours) : "",
+                            interpretation: t.interpretation ?? "",
                             error: ""
                           })
                         }
@@ -415,6 +417,17 @@ export const CatalogTestsManager = ({ departments }: { departments: Department[]
                 inputMode="numeric"
                 value={edit.tat}
                 onChange={(e) => setEdit({ ...edit, tat: e.target.value, error: "" })}
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-xs font-medium text-muted-foreground">Report interpretation</span>
+              <textarea
+                className={inputCls}
+                rows={4}
+                maxLength={4000}
+                value={edit.interpretation}
+                onChange={(e) => setEdit({ ...edit, interpretation: e.target.value, error: "" })}
+                placeholder="Printed after this test on the report"
               />
             </label>
             <p className="text-[11px] text-muted-foreground">

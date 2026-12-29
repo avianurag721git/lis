@@ -578,6 +578,23 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
             <label className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-700/60 bg-slate-800/40 hover:bg-slate-800/70 cursor-pointer transition">
               <input
                 type="checkbox"
+                checked={layout.table.showTestInterpretation !== false}
+                onChange={(e) => patchTable({ showTestInterpretation: e.target.checked })}
+                className="mt-0.5 rounded border-slate-600 text-sky-500 bg-slate-900 w-4 h-4"
+              />
+              <div className="space-y-0.5">
+                <span className="font-bold text-xs text-slate-200 block">
+                  Print test interpretation after each panel
+                </span>
+                <span className="text-[11px] text-slate-400 block">
+                  Uses the interpretation saved on the test in Catalog / Test Studio, matching CBC, LFT, KFT and serology reports.
+                </span>
+              </div>
+            </label>
+
+            <label className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-700/60 bg-slate-800/40 hover:bg-slate-800/70 cursor-pointer transition">
+              <input
+                type="checkbox"
                 checked={layout.table.highlightAbnormal}
                 onChange={(e) => patchTable({ highlightAbnormal: e.target.checked })}
                 className="mt-0.5 rounded border-slate-600 text-sky-500 bg-slate-900 w-4 h-4"

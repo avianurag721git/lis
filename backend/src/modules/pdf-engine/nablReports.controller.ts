@@ -388,6 +388,7 @@ export const listMyReports = async (req: Request, res: Response, next: NextFunct
       `SELECT o.id AS order_id,
               o.order_number,
               o.status,
+              o.collection_type,
               CASE WHEN o.status = 'COMPLETED'
                         AND o.report_passcode_expires_at > NOW()
                         AND o.report_passcode_locked_at IS NULL
@@ -416,6 +417,8 @@ export const listMyReports = async (req: Request, res: Response, next: NextFunct
         orderNumber: row.order_number as string,
         patientName: row.patient_name as string,
         patientCode: row.patient_code as string,
+        status: row.status as string,
+        collectionType: row.collection_type as string,
         orderedAt: row.ordered_at,
         reportAt: finalReady ? row.report_at : null,
         hasPdf: finalReady,

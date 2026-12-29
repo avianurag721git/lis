@@ -11,6 +11,9 @@ const bearerFromReq = (req: Request): string | null => {
   return null;
 };
 
+const isNativeClient = (req: Request): boolean =>
+  String(req.headers["x-diaglab-client"] ?? "").toLowerCase() === "native";
+
 const refreshFromReq = (req: Request): string | null => {
   const fromCookie = (req as Request & { cookies?: Record<string, string> }).cookies?.[REFRESH_COOKIE_NAME];
   if (typeof fromCookie === "string" && fromCookie.length >= 20) return fromCookie;
@@ -38,7 +41,8 @@ export const register = async (req: Request, res: Response, next: NextFunction):
     res.status(HTTP_STATUS.CREATED).json({
       user: result.user,
       accessToken: result.accessToken,
-      accessExpiresIn: result.accessExpiresIn
+      accessExpiresIn: result.accessExpiresIn,
+      ...(isNativeClient(req) ? { refreshToken: result.refreshToken } : {})
     });
   } catch (error) {
     next(error);
@@ -82,7 +86,8 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
     res.status(HTTP_STATUS.OK).json({
       user: result.user,
       accessToken: result.accessToken,
-      accessExpiresIn: result.accessExpiresIn
+      accessExpiresIn: result.accessExpiresIn,
+      ...(isNativeClient(req) ? { refreshToken: result.refreshToken } : {})
     });
   } catch (error) {
     next(error);
@@ -99,7 +104,8 @@ export const refresh = async (req: Request, res: Response, next: NextFunction): 
     setRefreshTokenCookie(res, tokens.refreshToken);
     res.status(HTTP_STATUS.OK).json({
       accessToken: tokens.accessToken,
-      accessExpiresIn: tokens.accessExpiresIn
+      accessExpiresIn: tokens.accessExpiresIn,
+      ...(isNativeClient(req) ? { refreshToken: tokens.refreshToken } : {})
     });
   } catch (error) {
     next(error);

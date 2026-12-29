@@ -10,7 +10,8 @@ import { saasContextMiddleware } from "./common/middleware/saasContext.middlewar
 import { tenantContext } from "./common/middleware/tenant.middleware";
 import { apiRateLimiter } from "./common/middleware/rateLimit.middleware";
 import { logger } from "./common/logger/logger";
-import { env } from "./config/env";
+import { env, isAllowedCorsOrigin } from "./config/env";
+import { mobileReleaseRouter } from "./modules/mobile/mobileRelease";
 import { analyticsRouter } from "./modules/analytics/analytics.routes";
 import { auditRouter } from "./modules/audit/audit.routes";
 import { authRouter } from "./modules/auth/auth.routes";
@@ -77,7 +78,9 @@ app.use(
 
 app.use(
   cors({
-    origin: env.corsOrigins,
+    origin: (origin, callback) => {
+      callback(null, isAllowedCorsOrigin(origin));
+    },
     credentials: true
   })
 );
@@ -187,6 +190,7 @@ app.use("/api/b2b", b2bRouter);
 app.use("/api/inventory", inventoryRouter);
 app.use("/referral-doctors", referralDoctorsRouter);
 app.use("/api/referral-doctors", referralDoctorsRouter);
+app.use("/mobile", mobileReleaseRouter);
 
 app.use((_req: Request, res: Response) => {
   res.status(404).json({ message: "Route not found" });

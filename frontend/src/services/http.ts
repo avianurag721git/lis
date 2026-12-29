@@ -1,5 +1,6 @@
 import axios from "axios";
 import { env } from "../utils/env";
+import { isNativeApp } from "../utils/nativeApp";
 import { tokenService } from "../modules/auth/token.service";
 import { tenantService } from "../modules/tenant/tenant.service";
 
@@ -26,6 +27,7 @@ const notifySessionExpired = (): void => {
 };
 
 httpClient.interceptors.request.use((config) => {
+  config.baseURL = env.apiUrl;
   const token = tokenService.getAccessToken();
   const tenantId = tenantService.getTenantId();
   if (token) {
@@ -34,6 +36,9 @@ httpClient.interceptors.request.use((config) => {
   if (tenantId) {
     config.headers["x-tenant-id"] = tenantId;
   }
+  if (isNativeApp()) {
+    config.headers["x-diaglab-client"] = "native";
+  }
   return config;
 });
 
@@ -41,20 +46,24 @@ httpClient.interceptors.request.use((config) => {
 // a second parallel refresh would present an already-revoked token and end the session.
 let refreshInFlight: Promise<string> | null = null;
 
-const refreshAccessTokenOnce = (): Promise<string> => {
+export const refreshAccessTokenOnce = (): Promise<string> => {
   if (!refreshInFlight) {
     refreshInFlight = (async () => {
       const tenantId = tenantService.getTenantId();
-      // The refresh token lives only in the HttpOnly cookie; the browser sends it automatically.
-      const response = await axios.post<{ accessToken: string }>(
+      const refreshToken = tokenService.getRefreshToken();
+      // Browser sessions send the HttpOnly cookie. The phone app also posts the stored refresh token.
+      const response = await axios.post<{ accessToken: string; refreshToken?: string }>(
         `${env.apiUrl}/auth/refresh`,
-        {},
+        refreshToken ? { refreshToken } : {},
         {
           withCredentials: true,
-          ...(tenantId ? { headers: { "x-tenant-id": tenantId } } : {})
+          headers: {
+            ...(tenantId ? { "x-tenant-id": tenantId } : {}),
+            ...(isNativeApp() ? { "x-diaglab-client": "native" } : {})
+          }
         }
       );
-      tokenService.setAccessToken(response.data.accessToken);
+      tokenService.setAccessToken(response.data.accessToken, response.data.refreshToken);
       return response.data.accessToken;
     })().finally(() => {
       refreshInFlight = null;

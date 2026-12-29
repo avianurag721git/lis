@@ -1,4 +1,5 @@
 import { httpClient } from "../../services/http";
+import { tokenService } from "./token.service";
 import { LoginResponse } from "./auth.types";
 
 type LoginInput = {
@@ -11,8 +12,12 @@ export const authService = {
     const { data } = await httpClient.post<LoginResponse>("/auth/login", payload);
     return data;
   },
-  async refresh(): Promise<{ accessToken: string }> {
-    const { data } = await httpClient.post<{ accessToken: string; refreshToken?: string }>("/auth/refresh", {});
+  async refresh(): Promise<{ accessToken: string; refreshToken?: string }> {
+    const refreshToken = tokenService.getRefreshToken();
+    const { data } = await httpClient.post<{ accessToken: string; refreshToken?: string }>(
+      "/auth/refresh",
+      refreshToken ? { refreshToken } : {}
+    );
     return data;
   },
   async me(): Promise<{

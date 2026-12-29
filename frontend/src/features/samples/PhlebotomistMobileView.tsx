@@ -35,6 +35,7 @@ export const PhlebotomistMobileView = (): JSX.Element => {
   const [socketRef, setSocketRef] = useState<Socket | null>(null);
   const [kioskAlert, setKioskAlert] = useState<string | null>(null);
   const [scanBarcode, setScanBarcode] = useState("");
+  const [phoneTail, setPhoneTail] = useState("");
   const [activeOrderId, setActiveOrderId] = useState("");
   const scanRef = useRef<HTMLInputElement>(null);
 
@@ -116,20 +117,28 @@ export const PhlebotomistMobileView = (): JSX.Element => {
   });
 
   const collectMutation = useMutation({
-    mutationFn: (sampleId: string) => samplesApi.collect({ sampleId }),
+    mutationFn: (input: { sampleId: string; phoneTail?: string }) =>
+      samplesApi.collect({
+        sampleId: input.sampleId,
+        ...(input.phoneTail ? { phoneTail: input.phoneTail } : {})
+      }),
     onSuccess: async () => {
       labAudio.success();
       setMsg("Marked COLLECTED");
       await qc.invalidateQueries({ queryKey: ["home-collection"] });
     },
-    onError: () => {
+    onError: (err: { response?: { data?: { message?: string } } }) => {
       labAudio.error();
-      setMsg("Collect failed");
+      setMsg(err.response?.data?.message ?? "Collect failed");
     }
   });
 
   const scanMutation = useMutation({
-    mutationFn: (barcode: string) => samplesApi.rapidScan({ barcode }),
+    mutationFn: (barcode: string) =>
+      samplesApi.rapidScan({
+        barcode,
+        ...(phoneTail.trim() ? { phoneTail: phoneTail.trim() } : {})
+      }),
     onSuccess: async (result) => {
       labAudio.success();
       setMsg(`${result.sample.barcode} → ${result.action}`);
@@ -138,9 +147,9 @@ export const PhlebotomistMobileView = (): JSX.Element => {
       await qc.invalidateQueries({ queryKey: ["home-collection"] });
       scanRef.current?.focus();
     },
-    onError: () => {
+    onError: (err: { response?: { data?: { message?: string } } }) => {
       labAudio.error();
-      setMsg("Barcode scan failed");
+      setMsg(err.response?.data?.message ?? "Barcode scan failed");
       setScanBarcode("");
       scanRef.current?.focus();
     }
@@ -198,6 +207,16 @@ export const PhlebotomistMobileView = (): JSX.Element => {
               autoComplete="off"
             />
           </label>
+          <label className="form-label">
+            Patient mobile last 4 digits (required for home visits)
+            <input
+              value={phoneTail}
+              onChange={(e) => setPhoneTail(e.target.value.replace(/\D/g, "").slice(0, 4))}
+              inputMode="numeric"
+              placeholder="Last 4 digits"
+              maxLength={4}
+            />
+          </label>
           <button type="submit" disabled={scanMutation.isPending}>
             Scan & collect
           </button>
@@ -232,6 +251,24 @@ export const PhlebotomistMobileView = (): JSX.Element => {
                     {collectionAddress}
                   </p>
                 ) : null}
+                <p className="text-muted">
+                  {row.order.assignedPhlebotomistName
+                    ? `Assigned to ${row.order.assignedPhlebotomistName}`
+                    : "Unassigned — any collector can take this visit"}
+                  {row.order.preferredCollectionTime
+                    ? ` · preferred ${new Date(row.order.preferredCollectionTime).toLocaleString()}`
+                    : ""}
+                </p>
+                <label className="form-label">
+                  Confirm last 4 digits of patient mobile
+                  <input
+                    value={phoneTail}
+                    onChange={(e) => setPhoneTail(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                    inputMode="numeric"
+                    maxLength={4}
+                    placeholder="Last 4"
+                  />
+                </label>
               </div>
               <div className="flex flex-col gap-2">
                 {!trip ? (
@@ -302,7 +339,11 @@ export const PhlebotomistMobileView = (): JSX.Element => {
                       <td>{s.status}</td>
                       <td>
                         {s.status === "PENDING_COLLECTION" ? (
-                          <button type="button" onClick={() => collectMutation.mutate(s.id)} disabled={collectMutation.isPending}>
+                          <button
+                            type="button"
+                            onClick={() => collectMutation.mutate({ sampleId: s.id, phoneTail: phoneTail.trim() })}
+                            disabled={collectMutation.isPending || phoneTail.trim().length !== 4}
+                          >
                             Collect
                           </button>
                         ) : null}

@@ -544,9 +544,7 @@ export const loadTenantPermissionOverrides = async (tenantId: string): Promise<v
 export const loadAllTenantPermissionOverrides = async (): Promise<void> => {
   if (!env.databaseUrl) return;
   const res = await db.query(`SELECT DISTINCT tenant_id FROM auth_users`);
-  for (const row of res.rows) {
-    await loadTenantPermissionOverrides(String(row.tenant_id));
-  }
+  await Promise.all(res.rows.map((row) => loadTenantPermissionOverrides(String(row.tenant_id))));
 };
 
 /** Idempotent platform super-admin account. Same no-overwrite rule as `upsertSeedUser`. */
@@ -582,16 +580,18 @@ export const QA_DEMO_USERS: Array<{
 
 export const seedQaDemoUsers = async (tenantId: string, password: string): Promise<Record<QaDemoUserKey, string>> => {
   const ids = {} as Record<QaDemoUserKey, string>;
-  for (const spec of QA_DEMO_USERS) {
-    const user = await upsertDemoUser({
-      tenantId,
-      name: spec.name,
-      email: spec.email,
-      password,
-      role: spec.role
-    });
-    ids[spec.key] = user.id;
-  }
+  await Promise.all(
+    QA_DEMO_USERS.map(async (spec) => {
+      const user = await upsertDemoUser({
+        tenantId,
+        name: spec.name,
+        email: spec.email,
+        password,
+        role: spec.role
+      });
+      ids[spec.key] = user.id;
+    })
+  );
   return ids;
 };
 

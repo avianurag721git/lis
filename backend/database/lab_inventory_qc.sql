@@ -9,7 +9,8 @@ ALTER TABLE lab_results ADD CONSTRAINT lab_results_status_check
     'TECHNICIAN_APPROVED',
     'PATHOLOGIST_APPROVED',
     'PATHOLOGIST_VERIFIED',
-    'RERUN_REQUESTED'
+    'RERUN_REQUESTED',
+    'REJECTED'
   ));
 
 ALTER TABLE lab_results ADD COLUMN IF NOT EXISTS reagent_lot_id UUID NULL;

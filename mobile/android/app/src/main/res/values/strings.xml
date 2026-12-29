@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">DiagLab</string>
+    <string name="title_activity_main">DiagLab</string>
+    <string name="package_name">com.diaglab.mobile</string>
+    <string name="custom_url_scheme">com.diaglab.mobile</string>
+</resources>

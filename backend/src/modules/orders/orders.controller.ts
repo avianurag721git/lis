@@ -97,8 +97,76 @@ export const listHomeCollectionOrders = async (req: Request, res: Response, next
     if (!req.tenantId) {
       throw new AppError("Tenant context missing", HTTP_STATUS.BAD_REQUEST, "TENANT_REQUIRED");
     }
-    const data = await ordersService.listHomeCollection(req.tenantId);
+    const data = await ordersService.listHomeCollection(req.tenantId, {
+      userId: req.authUser?.userId ?? "",
+      role: req.authUser?.role ?? ""
+    });
     ok(res, { orders: data });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const listHomeCollectionCollectors = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    if (!req.tenantId) {
+      throw new AppError("Tenant context missing", HTTP_STATUS.BAD_REQUEST, "TENANT_REQUIRED");
+    }
+    const collectors = await ordersService.listCollectors(req.tenantId);
+    ok(res, { collectors });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const assignCollector = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    if (!req.tenantId || !req.authUser?.userId) {
+      throw new AppError("Auth/tenant context missing", HTTP_STATUS.BAD_REQUEST, "CONTEXT_REQUIRED");
+    }
+    const orderId = routeParam(req.params.orderId);
+    if (!orderId) {
+      throw new AppError("orderId required", HTTP_STATUS.BAD_REQUEST, "ORDER_ID_REQUIRED");
+    }
+    const order = await ordersService.assignCollector(req.tenantId, orderId, req.body);
+    auditService.log({
+      userId: req.authUser.userId,
+      tenantId: req.tenantId,
+      action: "UPDATE",
+      entity: "order_booking",
+      entityId: orderId,
+      metadata: {
+        assignedPhlebotomistId: order.assignedPhlebotomistId,
+        preferredCollectionTime: order.preferredCollectionTime
+      }
+    });
+    ok(res, { order });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const cancelHomeVisit = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    if (!req.tenantId || !req.authUser?.userId) {
+      throw new AppError("Auth/tenant context missing", HTTP_STATUS.BAD_REQUEST, "CONTEXT_REQUIRED");
+    }
+    const orderId = routeParam(req.params.orderId)!;
+    const listed = await ordersService.listHomeCollection(req.tenantId);
+    if (!listed.some((row) => row.order.id === orderId)) {
+      throw new AppError("Home-collection visit not found", HTTP_STATUS.NOT_FOUND, "ORDER_NOT_FOUND");
+    }
+    const reason = String((req.body as { reason: string }).reason).trim();
+    const result = await ordersService.cancel(req.tenantId, req.authUser.userId, orderId, reason);
+    auditService.log({
+      userId: req.authUser.userId,
+      tenantId: req.tenantId,
+      action: "BILL_CANCELLED",
+      entity: "order_booking",
+      entityId: orderId,
+      metadata: { status: "CANCELLED", reason, homeVisit: true }
+    });
+    ok(res, result);
   } catch (err) {
     next(err);
   }

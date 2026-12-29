@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import { db, type DbClient } from "../../database/postgres";
 import { applyDefaultMethodologies } from "./methodologyDefaults";
+import { installProductionReportCatalog } from "./productionReportCatalog";
 
 type Gender = "ALL" | "MALE" | "FEMALE" | "OTHER";
 type StarterRange = { gender: Gender; normalMin: number | null; normalMax: number | null };
@@ -116,7 +117,13 @@ const ADULT_MIN_YEARS = 18;
 const ADULT_MAX_YEARS = 120;
 const DAYS_PER_YEAR = 365.25;
 
-export type StarterInstallResult = { testsCreated: number; testsSkipped: number; parametersCreated: number };
+export type StarterInstallResult = {
+  testsCreated: number;
+  testsSkipped: number;
+  testsUpdated?: number;
+  parametersCreated: number;
+  parametersUpdated?: number;
+};
 
 /** Multi-row INSERT: one round trip per table instead of one per row (the database may be remote). */
 const insertRows = async (client: DbClient, sql: string, rows: unknown[][], suffix = ""): Promise<void> => {
@@ -127,10 +134,14 @@ const insertRows = async (client: DbClient, sql: string, rows: unknown[][], suff
 };
 
 /**
- * Installs the starter tests that the lab does not already have (matched by code, or department + name).
- * Idempotent and create-only: an existing test, its parameters, prices and ranges are never modified.
+ * Installs the sample-report catalog. Existing prices, custom ranges and edited methods are kept;
+ * missing tests and parameters from the live report formats are added.
  */
 export const installStarterCatalog = async (tenantId: string): Promise<StarterInstallResult> =>
+  installProductionReportCatalog(tenantId);
+
+/** Legacy textbook starter kept for reference; the live installer uses PRODUCTION_REPORT_CATALOG. */
+export const installLegacyStarterCatalog = async (tenantId: string): Promise<StarterInstallResult> =>
   db.transaction(async (client) => {
     await client.query(`SELECT pg_advisory_xact_lock(hashtext('starter_catalog:' || $1))`, [tenantId]);
     const result: StarterInstallResult = { testsCreated: 0, testsSkipped: 0, parametersCreated: 0 };

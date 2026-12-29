@@ -13,6 +13,7 @@ export type Test = {
   tubeColor: string;
   isActive: boolean;
   turnaroundHours: number | null;
+  interpretation: string | null;
 };
 
 export type TestPackage = {
@@ -48,6 +49,7 @@ export type ParameterDetail = {
   criticalHigh: number | null;
   methodology: string | null;
   analyzerCode: string | null;
+  referenceText: string | null;
 };
 
 export type TestParameterStudio = TestParameter & {
@@ -59,6 +61,7 @@ export type TestParameterStudio = TestParameter & {
   criticalHigh: number | null;
   methodology: string | null;
   analyzerCode: string | null;
+  referenceText: string | null;
   ranges: ParameterNormalRangeRule[];
   /** Other tests in this lab that use the same parameter record (empty when test-owned). */
   sharedWithTests: Array<{ id: string; name: string }>;

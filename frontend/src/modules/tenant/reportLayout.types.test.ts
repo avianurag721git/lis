@@ -15,6 +15,7 @@ assert("default report title", d.header.reportTitle === "LABORATORY REPORT");
 assert("default table showMethodColumn is true", d.table.showMethodColumn === true);
 assert("default table showDepartmentHeaders is true", d.table.showDepartmentHeaders === true);
 assert("default table highlightAbnormal is true", d.table.highlightAbnormal === true);
+assert("default table showTestInterpretation is true", d.table.showTestInterpretation === true);
 
 const moved = moveFieldOrder(d.patient.fields, "patientName", "down");
 const before = d.patient.fields.find((f) => f.id === "patientName")!.order;

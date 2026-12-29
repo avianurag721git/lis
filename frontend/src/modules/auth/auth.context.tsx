@@ -4,7 +4,7 @@ import { authService } from "./auth.service";
 import { AuthUser, LoginResponse } from "./auth.types";
 import { hasPermission as checkPermission, Permission, resolveEffectivePermissions } from "./permissions";
 import { tokenService } from "./token.service";
-import { SESSION_EXPIRED_EVENT } from "../../services/http";
+import { refreshAccessTokenOnce, SESSION_EXPIRED_EVENT } from "../../services/http";
 
 type LoginInput = {
   email: string;
@@ -47,16 +47,15 @@ type Props = {
 
 export const AuthProvider = ({ children }: Props): JSX.Element => {
   const [user, setUser] = useState<AuthUser | null>(null);
-  const [isRestoring, setIsRestoring] = useState<boolean>(() => Boolean(tokenService.getAccessToken()));
+  const [isRestoring, setIsRestoring] = useState<boolean>(true);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const refreshProfile = useCallback(async (): Promise<void> => {
-    if (!tokenService.getAccessToken()) {
-      setUser(null);
-      setIsRestoring(false);
-      return;
-    }
     try {
+      if (!tokenService.getAccessToken()) {
+        // Restore session from HttpOnly refresh cookie (deduplicated for StrictMode).
+        await refreshAccessTokenOnce();
+      }
       const { user: profile } = await authService.me();
       setUser({
         userId: profile.userId ?? profile.id,
@@ -68,9 +67,12 @@ export const AuthProvider = ({ children }: Props): JSX.Element => {
         mustChangePassword: profile.mustChangePassword === true,
         ...(profile.name ? { name: profile.name } : {})
       });
-    } catch {
-      tokenService.clear();
-      setUser(null);
+    } catch (err) {
+      const status = (err as { response?: { status?: number } })?.response?.status;
+      if (status === 401 || status === 403 || !tokenService.getAccessToken()) {
+        tokenService.clear();
+        setUser(null);
+      }
     } finally {
       setIsRestoring(false);
     }
@@ -84,10 +86,18 @@ export const AuthProvider = ({ children }: Props): JSX.Element => {
     const onSessionExpired = (): void => {
       setUser(null);
       // Send the user to the correct login page based on current location.
-      const isSuperAdminArea = window.location.pathname.startsWith("/superadmin");
+      const routePath = window.location.hash.startsWith("#/")
+        ? window.location.hash.slice(1).split("?")[0] ?? "/"
+        : window.location.pathname;
+      const isSuperAdminArea = routePath.startsWith("/superadmin");
       const loginPath = isSuperAdminArea ? "/superadmin/login" : "/login";
-      if (window.location.pathname !== loginPath) {
-        window.location.assign(`${loginPath}?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+      if (routePath !== loginPath) {
+        const next = encodeURIComponent(routePath + window.location.search);
+        if (window.location.hash.startsWith("#/")) {
+          window.location.hash = `#${loginPath}?next=${next}`;
+        } else {
+          window.location.assign(`${loginPath}?next=${next}`);
+        }
       }
     };
     window.addEventListener(SESSION_EXPIRED_EVENT, onSessionExpired);

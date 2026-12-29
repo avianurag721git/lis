@@ -34,6 +34,8 @@ export const updateTenantConfigSchema = z.object({
       .object({
         logoUrl: z.union([z.literal(""), safeImageUrlSchema, z.null()]).optional(),
         secondaryLogoUrl: z.union([z.literal(""), safeImageUrlSchema, z.null()]).optional(),
+        tagline: z.string().trim().max(160).optional(),
+        medicalDirector: z.string().trim().max(120).optional(),
         primaryColor: z.string().trim().min(4).max(32).optional(),
         secondaryColor: z.string().trim().min(4).max(32).optional(),
         labHeaderAddress: z.string().trim().max(500).optional(),

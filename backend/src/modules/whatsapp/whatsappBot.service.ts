@@ -176,6 +176,8 @@ const bookHomeCollection = async (
   const booked = await ordersService.book(tenantId, env.analyzerSystemUserId, {
     patientId,
     collectionType: "HOME_COLLECTION",
+    collectionAddress: address,
+    preferredCollectionTime: parsePreferredTime(preferredTimeText),
     items: testItems,
     referredDoctor: WHATSAPP_BOOKING_SOURCE
   });
