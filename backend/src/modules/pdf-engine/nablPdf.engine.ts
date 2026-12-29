@@ -632,18 +632,14 @@ const ensureContentSpace = (doc: PDFKit.PDFDocument, needed: number, ctx: Report
   beginContentPage(doc, ctx);
 };
 
-const drawColumnHeaders = (doc: PDFKit.PDFDocument, ctx: ReportContext): void => {
+const drawColumnHeaders = (doc: PDFKit.PDFDocument, _ctx: ReportContext): void => {
   const y = doc.y;
-  const showMethod = ctx.layout.table.showMethodColumn;
-  const col = resolveCol(showMethod);
+  const col = resolveCol(false);
   doc.font("Helvetica-Bold").fontSize(7).fillColor("#000");
   doc.text("Parameter", col.paramX, y, { width: col.paramW, lineBreak: false });
   doc.text("Result", col.resultX, y, { width: col.resultW + col.flagW, lineBreak: false });
   doc.text("Unit", col.unitX, y, { width: col.unitW, lineBreak: false });
   doc.text("Biological Ref. Interval", col.refX, y, { width: col.refW, lineBreak: false });
-  if (showMethod) {
-    doc.text("Method", col.methodX, y, { width: col.methodW, lineBreak: false });
-  }
   doc.moveTo(PAGE.left, y + 12).lineTo(PAGE.right, y + 12).stroke("#bbb");
   doc.x = PAGE.left;
   doc.y = y + 16;
@@ -658,7 +654,7 @@ const ensureTableRowSpace = (doc: PDFKit.PDFDocument, needed: number, ctx: Repor
 
 const drawResultRow = (doc: PDFKit.PDFDocument, e: LabResultEntryDto, y: number, ctx: ReportContext): number => {
   const showMethod = ctx.layout.table.showMethodColumn;
-  const col = resolveCol(showMethod);
+  const col = resolveCol(false);
   const valueLabel = e.value == null ? String(e.valueText ?? "").trim() : String(e.value);
   let flag = "";
   if (e.flag === "H" || e.flag === "L") flag = e.flag;
@@ -695,16 +691,20 @@ const drawResultRow = (doc: PDFKit.PDFDocument, e: LabResultEntryDto, y: number,
     lineGap: 1
   });
   const refHeight = refText ? doc.heightOfString(refText, { width: col.refW, lineGap: 1 }) : 10;
+  let methBlockHeight = 0;
   if (showMethod) {
     // Never print an invented method on a signed report; blank when the lab has not configured one.
     const meth = (e.methodology ?? "").trim();
-    doc.fontSize(7).fillColor("#555").text(meth, col.methodX, y + 0.5, {
-      width: col.methodW
-    });
-    doc.fillColor("#000");
+    if (meth) {
+      doc.font("Helvetica").fontSize(6.5).fillColor("#555");
+      const methH = doc.heightOfString(meth, { width: col.paramW });
+      doc.text(meth, col.paramX, y + 10, { width: col.paramW });
+      doc.fillColor("#000");
+      methBlockHeight = 10 + methH + 3;
+    }
   }
   resetFlow(doc);
-  return y + Math.max(14, refHeight + 4);
+  return y + Math.max(14, refHeight + 4, methBlockHeight);
 };
 
 const drawTestBlock = (
@@ -735,8 +735,11 @@ const drawTestBlock = (
 
   for (const e of reportable) {
     const refText = e.referenceRange && e.referenceRange !== "—" ? e.referenceRange : "";
+    const meth = ctx.layout.table.showMethodColumn ? (e.methodology ?? "").trim() : "";
     doc.fontSize(7);
-    const needed = Math.max(16, (refText ? doc.heightOfString(refText, { width: 120, lineGap: 1 }) : 10) + 6);
+    const refNeeded = (refText ? doc.heightOfString(refText, { width: 120, lineGap: 1 }) : 10) + 6;
+    const methNeeded = meth ? 14 + doc.fontSize(6.5).heightOfString(meth, { width: 205 }) : 0;
+    const needed = Math.max(16, refNeeded, methNeeded);
     ensureTableRowSpace(doc, needed, ctx);
     doc.y = drawResultRow(doc, e, doc.y, ctx);
   }

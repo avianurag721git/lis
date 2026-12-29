@@ -473,9 +473,7 @@ export const ReportLivePreview = ({ branding, labName, layout }: Props): JSX.Ele
                 <div
                   className="grid text-[9px] font-bold text-slate-700 border-b border-t border-slate-400 py-1 bg-slate-50"
                   style={{
-                    gridTemplateColumns: tableConfig.showMethodColumn
-                      ? "1.8fr 0.8fr 0.3fr 0.9fr 1.4fr 1.2fr"
-                      : "2.2fr 0.9fr 0.4fr 1.1fr 1.8fr"
+                    gridTemplateColumns: "2.2fr 0.9fr 0.4fr 1.1fr 1.8fr"
                   }}
                 >
                   <div>Investigation / Parameter</div>
@@ -483,7 +481,6 @@ export const ReportLivePreview = ({ branding, labName, layout }: Props): JSX.Ele
                   <div className="text-center">Flag</div>
                   <div>Unit</div>
                   <div>Biological Ref. Range</div>
-                  {tableConfig.showMethodColumn && <div>Method</div>}
                 </div>
 
                 {/* Results Rows */}
@@ -494,17 +491,20 @@ export const ReportLivePreview = ({ branding, labName, layout }: Props): JSX.Ele
                     return (
                       <div
                         key={rIdx}
-                        className={`grid py-1 items-center ${
+                        className={`grid py-1 items-start ${
                           shouldHighlight ? "bg-rose-50/50 font-semibold" : ""
                         }`}
                         style={{
-                          gridTemplateColumns: tableConfig.showMethodColumn
-                            ? "1.8fr 0.8fr 0.3fr 0.9fr 1.4fr 1.2fr"
-                            : "2.2fr 0.9fr 0.4fr 1.1fr 1.8fr"
+                          gridTemplateColumns: "2.2fr 0.9fr 0.4fr 1.1fr 1.8fr"
                         }}
                       >
                         <div className={shouldHighlight ? "text-rose-950 font-bold" : "text-slate-800"}>
-                          {row.name}
+                          <div>{row.name}</div>
+                          {tableConfig.showMethodColumn && row.method && (
+                            <div className="text-[7.5px] font-normal text-slate-500 leading-tight mt-0.5">
+                              {row.method}
+                            </div>
+                          )}
                         </div>
                         <div className={shouldHighlight ? "text-rose-700 font-black" : "text-slate-900 font-medium"}>
                           {row.value}
@@ -524,9 +524,6 @@ export const ReportLivePreview = ({ branding, labName, layout }: Props): JSX.Ele
                         </div>
                         <div className="text-slate-600 font-mono text-[9px]">{row.unit}</div>
                         <div className="text-slate-600 font-mono text-[9px]">{row.ref}</div>
-                        {tableConfig.showMethodColumn && (
-                          <div className="text-slate-500 text-[8.5px] italic">{row.method}</div>
-                        )}
                       </div>
                     );
                   })}

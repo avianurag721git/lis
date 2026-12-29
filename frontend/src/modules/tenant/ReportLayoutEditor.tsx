@@ -550,10 +550,10 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
               />
               <div className="space-y-0.5">
                 <span className="font-bold text-xs text-foreground block">
-                  Show Analytical Method column in test results (showMethodColumn)
+                  Show Analytical Method under parameter name
                 </span>
                 <span className="text-[11px] text-foreground-muted block">
-                  Renders the 5th column: Analytical Method (e.g. GOD-POD, ISE Direct, Enzymatic Jaffe, Flow Cytometry) as seen in Kathmandu Multi-Dept reports.
+                  Prints the analytical method (e.g. GOD-POD, ISE Direct, Flow Cytometry) in smaller text right below each parameter name, as on standard sample reports.
                 </span>
               </div>
             </label>
