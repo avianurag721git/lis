@@ -440,36 +440,36 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
               &quot;Govt Reg No&quot;, &quot;Affiliated To&quot;, &quot;CIN&quot;, &quot;Emergency Helpline&quot;).
             </p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="min-w-0">
                 <label className="text-[11px] text-foreground-muted block mb-1">Field Label</label>
                 <input
                   type="text"
                   placeholder="e.g. MEC. REC. NO"
                   value={newCustomLabel}
                   onChange={(e) => setNewCustomLabel(e.target.value)}
-                  className="w-full bg-surface border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground dark:bg-slate-900 dark:border-slate-700 dark:text-slate-100"
+                  className="w-full min-w-0 bg-surface border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground dark:bg-slate-900 dark:border-slate-700 dark:text-slate-100"
                 />
               </div>
 
-              <div>
+              <div className="min-w-0">
                 <label className="text-[11px] text-foreground-muted block mb-1">Field Value</label>
                 <input
                   type="text"
                   placeholder="e.g. 315516"
                   value={newCustomVal}
                   onChange={(e) => setNewCustomVal(e.target.value)}
-                  className="w-full bg-surface border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground dark:bg-slate-900 dark:border-slate-700 dark:text-slate-100"
+                  className="w-full min-w-0 bg-surface border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground dark:bg-slate-900 dark:border-slate-700 dark:text-slate-100"
                 />
               </div>
 
-              <div>
+              <div className="sm:col-span-2 min-w-0">
                 <label className="text-[11px] text-foreground-muted block mb-1">Placement Zone</label>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <select
                     value={newCustomZone}
                     onChange={(e) => setNewCustomZone(e.target.value as "left" | "center" | "right")}
-                    className="flex-1 min-w-0 bg-surface border border-border rounded-lg px-2 py-1.5 text-xs text-foreground dark:bg-slate-900 dark:border-slate-700 dark:text-slate-200"
+                    className="flex-1 min-w-[140px] bg-surface border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground dark:bg-slate-900 dark:border-slate-700 dark:text-slate-200"
                   >
                     <option value="left">Left Header</option>
                     <option value="center">Center Header</option>
@@ -479,7 +479,7 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
                     type="button"
                     onClick={addCustomField}
                     disabled={!newCustomLabel.trim() && !newCustomVal.trim()}
-                    className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs disabled:opacity-40 transition dark:bg-sky-500 dark:hover:bg-sky-400 dark:text-slate-950"
+                    className="shrink-0 px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs disabled:opacity-40 transition dark:bg-sky-500 dark:hover:bg-sky-400 dark:text-slate-950"
                   >
                     Add
                   </button>
