@@ -355,6 +355,33 @@ export const ReportTemplatesPage = (): JSX.Element => {
               ))}
             </ul>
           </div>
+
+          {selected ? (
+            <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+              <h3 className="text-sm font-semibold flex items-center gap-2 mb-2">
+                <History className="h-4 w-4 text-primary" aria-hidden /> Version history
+              </h3>
+              <ol className="space-y-1.5 text-sm max-h-72 overflow-y-auto pr-1" data-testid="template-versions">
+                {selected.versions.map((v) => (
+                  <li key={v.id} className="flex items-start justify-between gap-2">
+                    <span>
+                      <strong>v{v.version}</strong>
+                      {v.version === selected.currentVersion ? " (current)" : ""} — {v.changeNote || "—"}
+                      <span className="block text-xs text-muted-foreground">
+                        {formatDateTime(v.createdAt)}
+                        {v.createdByName ? ` · ${v.createdByName}` : ""} · {v.reportMode === "DETAILED" ? "Detailed" : "Standard"}
+                      </span>
+                    </span>
+                    {v.version !== selected.currentVersion ? (
+                      <button type="button" className="text-xs text-primary underline shrink-0" onClick={() => setViewingVersion(v.version)}>
+                        Preview
+                      </button>
+                    ) : null}
+                  </li>
+                ))}
+              </ol>
+            </div>
+          ) : null}
         </aside>
 
         {!selected || !draft || !details ? (
@@ -557,31 +584,6 @@ export const ReportTemplatesPage = (): JSX.Element => {
                   </div>
                 ) : null}
                 {previewLayout ? <ReportLivePreview branding={brand} labName={labName} layout={previewLayout} /> : null}
-
-                <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
-                  <h3 className="text-sm font-semibold flex items-center gap-2 mb-2">
-                    <History className="h-4 w-4 text-primary" aria-hidden /> Version history
-                  </h3>
-                  <ol className="space-y-1.5 text-sm" data-testid="template-versions">
-                    {selected.versions.map((v) => (
-                      <li key={v.id} className="flex items-start justify-between gap-2">
-                        <span>
-                          <strong>v{v.version}</strong>
-                          {v.version === selected.currentVersion ? " (current)" : ""} — {v.changeNote || "—"}
-                          <span className="block text-xs text-muted-foreground">
-                            {formatDateTime(v.createdAt)}
-                            {v.createdByName ? ` · ${v.createdByName}` : ""} · {v.reportMode === "DETAILED" ? "Detailed" : "Standard"}
-                          </span>
-                        </span>
-                        {v.version !== selected.currentVersion ? (
-                          <button type="button" className="text-xs text-primary underline shrink-0" onClick={() => setViewingVersion(v.version)}>
-                            Preview
-                          </button>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ol>
-                </div>
               </div>
             </div>
           </div>
