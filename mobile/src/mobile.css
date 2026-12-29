@@ -124,12 +124,12 @@ body {
   font: inherit;
   font-weight: 650;
   cursor: pointer;
-  background: #0f766e;
-  color: white;
+  background: #0d9488;
+  color: #ffffff;
 }
 
 .mbtn:disabled {
-  opacity: 0.55;
+  opacity: 0.6;
   cursor: default;
 }
 
@@ -163,11 +163,13 @@ a.mbtn {
 .mchip {
   display: inline-flex;
   align-items: center;
+  align-self: flex-start;
+  margin: 0 0 10px;
   border-radius: 999px;
-  padding: 3px 8px;
+  padding: 4px 10px;
   font-size: 0.72rem;
   font-weight: 700;
-  background: rgba(94, 234, 212, 0.12);
+  background: rgba(94, 234, 212, 0.14);
   color: #5eead4;
 }
 
@@ -208,9 +210,50 @@ a.mbtn {
 }
 
 .mbtn.secondary {
-  background: transparent;
+  background: rgba(94, 234, 212, 0.08);
   color: #5eead4;
   border: 1px solid rgba(94, 234, 212, 0.45);
+}
+
+.mserver-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.mserver-row .mfield {
+  flex: 1;
+  min-width: 0;
+}
+
+.mserver-row .mbtn {
+  flex-shrink: 0;
+  padding: 0 14px;
+}
+
+.mlogin-footer {
+  margin-top: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.85rem;
+}
+
+.mlink {
+  color: #5eead4;
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.mlink:hover {
+  text-decoration: underline;
+}
+
+.mver {
+  color: #64748b;
+  font-size: 0.75rem;
+  font-family: ui-monospace, monospace;
 }
 
 .mlogin h1 {

@@ -1,5 +1,7 @@
 import cors from "cors";
 import cookieParser from "cookie-parser";
+import path from "path";
+import { existsSync } from "fs";
 import express, { Request, Response } from "express";
 import helmet from "helmet";
 import pinoHttp from "pino-http";
@@ -191,6 +193,27 @@ app.use("/api/inventory", inventoryRouter);
 app.use("/referral-doctors", referralDoctorsRouter);
 app.use("/api/referral-doctors", referralDoctorsRouter);
 app.use("/mobile", mobileReleaseRouter);
+
+const mobileDistDir = path.resolve(__dirname, "../../../mobile/dist");
+app.use(
+  "/mobile-app",
+  express.static(mobileDistDir, {
+    setHeaders: (res, filePath) => {
+      if (filePath.endsWith(".html") || filePath.endsWith("release.json")) {
+        res.setHeader("Cache-Control", "no-store");
+      }
+    }
+  })
+);
+app.get(/^\/mobile-app(\/.*)?$/, (_req: Request, res: Response) => {
+  const indexFile = path.join(mobileDistDir, "index.html");
+  if (!existsSync(indexFile)) {
+    res.status(503).send("Mobile web bundle is not built yet.");
+    return;
+  }
+  res.setHeader("Cache-Control", "no-store");
+  res.sendFile(indexFile);
+});
 
 app.use((_req: Request, res: Response) => {
   res.status(404).json({ message: "Route not found" });

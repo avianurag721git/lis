@@ -6,8 +6,10 @@ import { AuthProvider } from "@lis/modules/auth/auth.context";
 import { TenantProvider } from "@lis/modules/tenant/tenant.context";
 import { isNativeApp } from "@lis/utils/nativeApp";
 import { MobileGate, MobileLogin } from "./MobileApp";
-import { applyLiveUpdate, watchLiveUpdate } from "./liveUpdate";
+import { absorbApiQueryParam, applyLiveUpdate, watchLiveUpdate } from "./liveUpdate";
 import "./mobile.css";
+
+absorbApiQueryParam();
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -26,14 +28,17 @@ const MobileRoutes = (): JSX.Element => (
   </Routes>
 );
 
-void applyLiveUpdate().then(() => {
-  watchLiveUpdate();
-  ReactDOM.createRoot(document.getElementById("root")!).render(
+const useHash = isNativeApp() || window.location.pathname.startsWith("/mobile-app");
+
+void applyLiveUpdate();
+watchLiveUpdate();
+
+ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <TenantProvider>
-          {isNativeApp() ? (
+          {useHash ? (
             <HashRouter>
               <MobileRoutes />
             </HashRouter>
@@ -46,5 +51,4 @@ void applyLiveUpdate().then(() => {
       </AuthProvider>
     </QueryClientProvider>
   </React.StrictMode>
-  );
-});
+);

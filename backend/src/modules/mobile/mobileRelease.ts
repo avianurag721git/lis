@@ -43,13 +43,17 @@ const readRelease = (): { version: string; builtAt: string } => {
 
 export const mobileReleaseRouter = Router();
 
-mobileReleaseRouter.get("/release", (_req, res) => {
-  const host = lanAddress();
+mobileReleaseRouter.get("/release", (req, res) => {
   const release = readRelease();
+  const rawHost = req.get("x-forwarded-host") || req.get("host") || "";
+  const protoHeader = (req.get("x-forwarded-proto") || req.protocol || "http").split(",")[0]?.trim() || "http";
+  const isLoopback = !rawHost || /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(rawHost);
+  const baseOrigin = isLoopback ? `http://${lanAddress()}:5000` : `${protoHeader}://${rawHost}`;
+  res.setHeader("Cache-Control", "no-store");
   res.json({
     version: release.version,
     builtAt: release.builtAt,
-    apiUrl: `http://${host}:5000`,
-    webUrl: `http://${host}:5174/`
+    apiUrl: baseOrigin,
+    webUrl: `${baseOrigin}/mobile-app/`
   });
 });

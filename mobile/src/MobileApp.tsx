@@ -10,7 +10,8 @@ import { formatRoleLabel } from "@lis/utils/roleLabels";
 import { tokenService } from "@lis/modules/auth/token.service";
 import { tenantService } from "@lis/modules/tenant/tenant.service";
 import { env } from "@lis/utils/env";
-import { isNativeApp, setStoredApiUrl } from "@lis/utils/nativeApp";
+import { getStoredApiUrl, isNativeApp, setStoredApiUrl } from "@lis/utils/nativeApp";
+import { applyLiveUpdate, getCurrentMobileVersion } from "./liveUpdate";
 import {
   MobileApproveScreen,
   MobileCollectScreen,
@@ -52,35 +53,59 @@ export const MobileLogin = (): JSX.Element => {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [loadingOrgs, setLoadingOrgs] = useState(true);
-  const [apiUrl, setApiUrl] = useState(() => env.apiUrl);
+  const [loadingOrgs, setLoadingOrgs] = useState(false);
+  const [apiUrl, setApiUrl] = useState(() => getStoredApiUrl() || (isNativeApp() ? "" : env.apiUrl));
   const showServerField = isNativeApp() || Boolean(import.meta.env.VITE_API_URL);
 
   useEffect(() => {
     if (isAuthenticated) navigate("/", { replace: true });
   }, [isAuthenticated, navigate]);
 
-  const loadLabs = (attempts = 3): void => {
+  const loadLabs = async (overrideUrl?: string): Promise<void> => {
+    const targetUrl = (overrideUrl ?? apiUrl).trim().replace(/\/$/, "");
+    if (isNativeApp() && !targetUrl) {
+      setTenants([]);
+      setTenant("");
+      setLoadingOrgs(false);
+      setError("Enter your Lab server URL (e.g. http://192.168.1.6:5000) and tap Connect.");
+      return;
+    }
     setLoadingOrgs(true);
     setError("");
-    void fetchLoginTenantsWithRetry(attempts, 700)
-      .then((options) => {
-        const labs = options.filter((t) => t.id !== "platform");
-        setTenants(labs);
-        const first = labs[0];
-        if (first) setTenant(first.id);
-        if (labs.length === 0) setError("The lab server answered, but no labs are available.");
-      })
-      .catch(() => setError("Could not reach the lab server. Keep this PC on, then tap Retry."))
-      .finally(() => setLoadingOrgs(false));
+    try {
+      const base = targetUrl || env.apiUrl;
+      const { data } = await axios.get<{ tenants: LoginTenantOption[] }>(`${base}/tenants/login-options`, {
+        timeout: 6000
+      });
+      const labs = (data.tenants ?? []).filter((t) => t.id !== "platform");
+      setTenants(labs);
+      const first = labs[0];
+      if (first) setTenant(first.id);
+      if (labs.length === 0) setError("The lab server answered, but no labs are available.");
+    } catch {
+      setTenants([]);
+      setTenant("");
+      setError("Could not reach the lab server. Check the IP/URL and Wi-Fi, then tap Retry.");
+    } finally {
+      setLoadingOrgs(false);
+    }
   };
 
   useEffect(() => {
-    loadLabs();
+    void loadLabs();
   }, []);
 
   const applyServerUrl = (): void => {
     setStoredApiUrl(apiUrl);
+  };
+
+  const connectServer = async (): Promise<void> => {
+    const trimmed = apiUrl.trim().replace(/\/$/, "");
+    setStoredApiUrl(trimmed);
+    const jumped = await applyLiveUpdate(trimmed);
+    if (!jumped) {
+      await loadLabs(trimmed);
+    }
   };
 
   const submit = async (event: FormEvent): Promise<void> => {
@@ -126,24 +151,31 @@ export const MobileLogin = (): JSX.Element => {
         {showServerField ? (
           <label>
             Lab server
-            <input
-              className="mfield"
-              type="url"
-              value={apiUrl}
-              onChange={(e) => setApiUrl(e.target.value)}
-              onBlur={() => {
-                applyServerUrl();
-                loadLabs(2);
-              }}
-              placeholder="http://192.168.1.6:5000"
-              required
-            />
+            <div className="mserver-row">
+              <input
+                className="mfield"
+                type="url"
+                value={apiUrl}
+                onChange={(e) => setApiUrl(e.target.value)}
+                placeholder="http://192.168.1.6:5000"
+                required
+              />
+              <button
+                className="mbtn secondary"
+                type="button"
+                onClick={() => void connectServer()}
+                disabled={loadingOrgs || !apiUrl.trim()}
+              >
+                Connect
+              </button>
+            </div>
           </label>
         ) : null}
         <label>
           Lab
-          <select className="mfield" value={tenantId} onChange={(e) => setTenant(e.target.value)} disabled={loadingOrgs} required>
-            {loadingOrgs ? <option>Loading labs…</option> : null}
+          <select className="mfield" value={tenantId} onChange={(e) => setTenant(e.target.value)} disabled={loadingOrgs || tenants.length === 0} required>
+            {loadingOrgs ? <option value="">Loading labs…</option> : null}
+            {!loadingOrgs && tenants.length === 0 ? <option value="">No labs loaded</option> : null}
             {tenants.map((tenant) => (
               <option key={tenant.id} value={tenant.id}>
                 {tenant.label}
@@ -168,7 +200,7 @@ export const MobileLogin = (): JSX.Element => {
         </label>
         {error ? <p className="mnote err">{error}</p> : null}
         {error ? (
-          <button className="mbtn secondary" type="button" onClick={() => loadLabs(2)}>
+          <button className="mbtn secondary" type="button" onClick={() => void loadLabs()}>
             Retry
           </button>
         ) : null}
@@ -176,9 +208,12 @@ export const MobileLogin = (): JSX.Element => {
           {busy ? "Signing in…" : "Sign in"}
         </button>
       </form>
-      <p className="mnote" style={{ marginTop: 16 }}>
-        <a href={import.meta.env.VITE_DESK_URL || "http://127.0.0.1:5173/login"}>Use the full desk instead</a>
-      </p>
+      <div className="mlogin-footer">
+        <a className="mlink" href={import.meta.env.VITE_DESK_URL || `${(apiUrl || env.apiUrl || "http://127.0.0.1:5000").replace(/:5000$/, ":5173")}/login`}>
+          Use the full desk instead
+        </a>
+        <span className="mver">Build: {getCurrentMobileVersion()}</span>
+      </div>
     </div>
   );
 };
