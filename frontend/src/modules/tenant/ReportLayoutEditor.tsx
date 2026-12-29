@@ -43,15 +43,15 @@ const FieldRow = <T extends string>({
   onGroup,
   onAlign
 }: FieldRowProps<T>): JSX.Element => (
-  <div className="flex flex-wrap items-center justify-between gap-2 py-2 px-3 rounded-lg border border-slate-700/50 bg-slate-800/40 hover:bg-slate-800/70 transition text-xs">
+  <div className="flex flex-wrap items-center justify-between gap-2 py-2 px-3 rounded-lg border border-border bg-surface hover:bg-canvas-subtle/60 dark:border-slate-700/50 dark:bg-slate-800/40 dark:hover:bg-slate-800/70 transition text-xs">
     <label className="flex items-center gap-2.5 cursor-pointer flex-1 min-w-[140px] select-none">
       <input
         type="checkbox"
         checked={field.enabled}
         onChange={onToggle}
-        className="rounded border-slate-600 text-sky-500 focus:ring-sky-500/20 bg-slate-900 w-4 h-4"
+        className="rounded border-border text-sky-600 focus:ring-sky-500/20 bg-surface dark:border-slate-600 dark:text-sky-500 dark:bg-slate-900 w-4 h-4"
       />
-      <span className={`truncate ${field.enabled ? "text-slate-200 font-medium" : "text-slate-500 line-through"}`}>
+      <span className={`truncate ${field.enabled ? "text-foreground font-medium" : "text-foreground-muted line-through"}`}>
         {label}
       </span>
     </label>
@@ -63,7 +63,7 @@ const FieldRow = <T extends string>({
           value={field.group ?? groupOptions[0]?.value ?? ""}
           onChange={(e) => onGroup?.(e.target.value)}
           disabled={!field.enabled}
-          className="bg-slate-900 border border-slate-700 text-slate-300 rounded px-2 py-1 text-[11px] disabled:opacity-40"
+          className="bg-surface border border-border text-foreground dark:bg-slate-900 dark:border-slate-700 dark:text-slate-300 rounded px-2 py-1 text-[11px] disabled:opacity-40"
         >
           {groupOptions.map((o) => (
             <option key={o.value} value={o.value}>
@@ -79,7 +79,7 @@ const FieldRow = <T extends string>({
           value={field.align ?? "center"}
           onChange={(e) => onAlign(e.target.value as "left" | "center" | "right")}
           disabled={!field.enabled}
-          className="bg-slate-900 border border-slate-700 text-slate-300 rounded px-2 py-1 text-[11px] disabled:opacity-40"
+          className="bg-surface border border-border text-foreground dark:bg-slate-900 dark:border-slate-700 dark:text-slate-300 rounded px-2 py-1 text-[11px] disabled:opacity-40"
         >
           <option value="left">Left</option>
           <option value="center">Center</option>
@@ -90,7 +90,7 @@ const FieldRow = <T extends string>({
       <div className="flex items-center gap-1">
         <button
           type="button"
-          className="px-1.5 py-0.5 rounded bg-slate-700/60 hover:bg-slate-700 text-slate-300 disabled:opacity-30"
+          className="px-1.5 py-0.5 rounded border border-border bg-canvas-subtle hover:bg-slate-200 text-foreground dark:border-transparent dark:bg-slate-700/60 dark:hover:bg-slate-700 dark:text-slate-300 disabled:opacity-30"
           onClick={() => onOrder("up")}
           aria-label={`Move ${label} up`}
         >
@@ -98,7 +98,7 @@ const FieldRow = <T extends string>({
         </button>
         <button
           type="button"
-          className="px-1.5 py-0.5 rounded bg-slate-700/60 hover:bg-slate-700 text-slate-300 disabled:opacity-30"
+          className="px-1.5 py-0.5 rounded border border-border bg-canvas-subtle hover:bg-slate-200 text-foreground dark:border-transparent dark:bg-slate-700/60 dark:hover:bg-slate-700 dark:text-slate-300 disabled:opacity-30"
           onClick={() => onOrder("down")}
           aria-label={`Move ${label} down`}
         >
@@ -243,7 +243,7 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
     <div className="min-w-0 space-y-6">
       {/* 1. Header Layout Preset Selector */}
       <div className="space-y-3">
-        <label className="text-xs font-bold uppercase tracking-wider text-slate-400 block">
+        <label className="text-xs font-bold uppercase tracking-wider text-foreground-muted block">
           Header Layout Mode &amp; Presets
         </label>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -257,21 +257,21 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
                 onClick={() => patchHeader({ layoutMode: p.id })}
                 className={`p-3.5 rounded-xl border text-left transition relative flex flex-col justify-between ${
                   isSelected
-                    ? "bg-sky-950/40 border-sky-500 shadow-lg shadow-sky-500/10 ring-1 ring-sky-500"
-                    : "bg-slate-800/40 border-slate-700/60 hover:bg-slate-800 hover:border-slate-600"
+                    ? "bg-sky-50 border-sky-500 shadow-sm ring-1 ring-sky-500 dark:bg-sky-950/40 dark:shadow-lg dark:shadow-sky-500/10"
+                    : "bg-surface border-border hover:bg-canvas-subtle/60 hover:border-slate-400 dark:bg-slate-800/40 dark:border-slate-700/60 dark:hover:bg-slate-800 dark:hover:border-slate-600"
                 }`}
               >
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <span className="font-bold text-sm text-slate-100 flex items-center gap-2">
-                      <Icon className={`w-4 h-4 ${isSelected ? "text-sky-400" : "text-slate-400"}`} />
+                    <span className="font-bold text-sm text-foreground flex items-center gap-2">
+                      <Icon className={`w-4 h-4 shrink-0 ${isSelected ? "text-sky-600 dark:text-sky-400" : "text-foreground-muted"}`} />
                       {p.label}
                     </span>
                     {isSelected && (
-                      <span className="w-2 h-2 rounded-full bg-sky-400 ring-4 ring-sky-400/20" />
+                      <span className="w-2 h-2 shrink-0 rounded-full bg-sky-500 dark:bg-sky-400 ring-4 ring-sky-400/20" />
                     )}
                   </div>
-                  <p className="text-[11px] text-slate-400 leading-relaxed">{p.desc}</p>
+                  <p className="text-[11px] text-foreground-muted leading-relaxed">{p.desc}</p>
                 </div>
               </button>
             );
@@ -280,9 +280,9 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
       </div>
 
       {/* Report Title & Subtitle Options */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-xl border border-slate-700/60 bg-slate-800/30">
-        <div>
-          <label className="text-xs font-medium text-slate-300 block mb-1">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-xl border border-border bg-canvas-subtle/50 dark:border-slate-700/60 dark:bg-slate-800/30">
+        <div className="min-w-0">
+          <label className="text-xs font-medium text-foreground block mb-1">
             Report Document Title
           </label>
           <input
@@ -290,36 +290,36 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
             value={layout.header.reportTitle || ""}
             placeholder="e.g. LABORATORY REPORT / DIAGNOSTIC REPORT"
             onChange={(e) => patchHeader({ reportTitle: e.target.value })}
-            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+            className="w-full bg-surface border border-border rounded-lg px-3 py-1.5 text-xs text-foreground focus:border-sky-500 focus:outline-none dark:bg-slate-900 dark:border-slate-700 dark:text-slate-100"
           />
-          <span className="text-[10px] text-slate-500 mt-0.5 block">
+          <span className="text-[10px] text-foreground-muted mt-0.5 block">
             Renders prominently in the header (split mode) or center (classic mode).
           </span>
         </div>
 
-        <div className="flex items-center gap-3">
-          <div className="flex-1">
-            <label className="text-xs font-medium text-slate-300 block mb-1">
+        <div className="grid grid-cols-2 gap-3 min-w-0">
+          <div className="min-w-0">
+            <label className="text-xs font-medium text-foreground block mb-1 truncate">
               Title Alignment
             </label>
             <select
               value={layout.header.titleAlign}
               onChange={(e) => patchHeader({ titleAlign: e.target.value as "left" | "center" | "right" })}
-              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200"
+              className="w-full bg-surface border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground dark:bg-slate-900 dark:border-slate-700 dark:text-slate-200"
             >
               <option value="left">Left</option>
               <option value="center">Center</option>
               <option value="right">Right</option>
             </select>
           </div>
-          <div className="flex-1">
-            <label className="text-xs font-medium text-slate-300 block mb-1">
+          <div className="min-w-0">
+            <label className="text-xs font-medium text-foreground block mb-1 truncate">
               Contact Line Align
             </label>
             <select
               value={layout.header.contactAlign}
               onChange={(e) => patchHeader({ contactAlign: e.target.value as "left" | "center" | "right" })}
-              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200"
+              className="w-full bg-surface border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground dark:bg-slate-900 dark:border-slate-700 dark:text-slate-200"
             >
               <option value="left">Left</option>
               <option value="center">Center</option>
@@ -330,14 +330,14 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
       </div>
 
       {/* Editor Sub-Tabs Navigation */}
-      <div className="flex flex-wrap border-b border-slate-700 gap-1 pb-1 text-xs font-medium">
+      <div className="flex flex-wrap border-b border-border dark:border-slate-700 gap-1 pb-1 text-xs font-medium">
         <button
           type="button"
           onClick={() => setActiveTab("header")}
           className={`flex items-center gap-1.5 px-3 py-2 rounded-t-lg transition whitespace-nowrap ${
             activeTab === "header"
-              ? "bg-slate-800 text-sky-400 border-b-2 border-sky-400"
-              : "text-slate-400 hover:text-slate-200"
+              ? "bg-sky-50 text-sky-700 border-b-2 border-sky-600 dark:bg-slate-800 dark:text-sky-400 dark:border-sky-400"
+              : "text-foreground-muted hover:text-foreground hover:bg-canvas-subtle/60 dark:text-slate-400 dark:hover:text-slate-200"
           }`}
         >
           <LayoutTemplate className="w-3.5 h-3.5" /> Core Header Fields
@@ -348,8 +348,8 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
           onClick={() => setActiveTab("custom")}
           className={`flex items-center gap-1.5 px-3 py-2 rounded-t-lg transition whitespace-nowrap ${
             activeTab === "custom"
-              ? "bg-slate-800 text-sky-400 border-b-2 border-sky-400"
-              : "text-slate-400 hover:text-slate-200"
+              ? "bg-sky-50 text-sky-700 border-b-2 border-sky-600 dark:bg-slate-800 dark:text-sky-400 dark:border-sky-400"
+              : "text-foreground-muted hover:text-foreground hover:bg-canvas-subtle/60 dark:text-slate-400 dark:hover:text-slate-200"
           }`}
         >
           <Plus className="w-3.5 h-3.5" /> Dynamic Custom Fields ({layout.header.customFields.length})
@@ -360,8 +360,8 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
           onClick={() => setActiveTab("table")}
           className={`flex items-center gap-1.5 px-3 py-2 rounded-t-lg transition whitespace-nowrap ${
             activeTab === "table"
-              ? "bg-slate-800 text-sky-400 border-b-2 border-sky-400"
-              : "text-slate-400 hover:text-slate-200"
+              ? "bg-sky-50 text-sky-700 border-b-2 border-sky-600 dark:bg-slate-800 dark:text-sky-400 dark:border-sky-400"
+              : "text-foreground-muted hover:text-foreground hover:bg-canvas-subtle/60 dark:text-slate-400 dark:hover:text-slate-200"
           }`}
         >
           <Table className="w-3.5 h-3.5" /> Results Table &amp; Body
@@ -372,8 +372,8 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
           onClick={() => setActiveTab("patient")}
           className={`flex items-center gap-1.5 px-3 py-2 rounded-t-lg transition whitespace-nowrap ${
             activeTab === "patient"
-              ? "bg-slate-800 text-sky-400 border-b-2 border-sky-400"
-              : "text-slate-400 hover:text-slate-200"
+              ? "bg-sky-50 text-sky-700 border-b-2 border-sky-600 dark:bg-slate-800 dark:text-sky-400 dark:border-sky-400"
+              : "text-foreground-muted hover:text-foreground hover:bg-canvas-subtle/60 dark:text-slate-400 dark:hover:text-slate-200"
           }`}
         >
           <User className="w-3.5 h-3.5" /> Demographics Box
@@ -384,8 +384,8 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
           onClick={() => setActiveTab("footer")}
           className={`flex items-center gap-1.5 px-3 py-2 rounded-t-lg transition whitespace-nowrap ${
             activeTab === "footer"
-              ? "bg-slate-800 text-sky-400 border-b-2 border-sky-400"
-              : "text-slate-400 hover:text-slate-200"
+              ? "bg-sky-50 text-sky-700 border-b-2 border-sky-600 dark:bg-slate-800 dark:text-sky-400 dark:border-sky-400"
+              : "text-foreground-muted hover:text-foreground hover:bg-canvas-subtle/60 dark:text-slate-400 dark:hover:text-slate-200"
           }`}
         >
           <FileCheck className="w-3.5 h-3.5" /> Signatures &amp; Footer
@@ -395,7 +395,7 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
       {/* TAB 1: Core Header Fields */}
       {activeTab === "header" && (
         <div className="space-y-3">
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-foreground-muted">
             Toggle visibility, reorder (↑/↓), and set alignment for standard facility header properties.
           </p>
           <div className="space-y-1.5">
@@ -431,45 +431,45 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
       {/* TAB 2: Dynamic Custom Fields Builder */}
       {activeTab === "custom" && (
         <div className="space-y-4">
-          <div className="p-4 rounded-xl border border-sky-500/30 bg-sky-950/20 space-y-3">
-            <h4 className="text-xs font-bold text-sky-300 flex items-center gap-2">
+          <div className="p-4 rounded-xl border border-sky-500/30 bg-sky-50/70 dark:bg-sky-950/20 space-y-3">
+            <h4 className="text-xs font-bold text-sky-700 dark:text-sky-300 flex items-center gap-2">
               <Plus className="w-4 h-4" /> Add Dynamic Header Text Property
             </h4>
-            <p className="text-[11px] text-slate-400">
+            <p className="text-[11px] text-foreground-muted">
               Add arbitrary key-value labels to appear on your pathology report header (e.g. &quot;MEC. REC. NO&quot;,
               &quot;Govt Reg No&quot;, &quot;Affiliated To&quot;, &quot;CIN&quot;, &quot;Emergency Helpline&quot;).
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="text-[11px] text-slate-400 block mb-1">Field Label</label>
+                <label className="text-[11px] text-foreground-muted block mb-1">Field Label</label>
                 <input
                   type="text"
                   placeholder="e.g. MEC. REC. NO"
                   value={newCustomLabel}
                   onChange={(e) => setNewCustomLabel(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-100"
+                  className="w-full bg-surface border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground dark:bg-slate-900 dark:border-slate-700 dark:text-slate-100"
                 />
               </div>
 
               <div>
-                <label className="text-[11px] text-slate-400 block mb-1">Field Value</label>
+                <label className="text-[11px] text-foreground-muted block mb-1">Field Value</label>
                 <input
                   type="text"
                   placeholder="e.g. 315516"
                   value={newCustomVal}
                   onChange={(e) => setNewCustomVal(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-100"
+                  className="w-full bg-surface border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground dark:bg-slate-900 dark:border-slate-700 dark:text-slate-100"
                 />
               </div>
 
               <div>
-                <label className="text-[11px] text-slate-400 block mb-1">Placement Zone</label>
+                <label className="text-[11px] text-foreground-muted block mb-1">Placement Zone</label>
                 <div className="flex gap-2">
                   <select
                     value={newCustomZone}
                     onChange={(e) => setNewCustomZone(e.target.value as "left" | "center" | "right")}
-                    className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-slate-200"
+                    className="flex-1 min-w-0 bg-surface border border-border rounded-lg px-2 py-1.5 text-xs text-foreground dark:bg-slate-900 dark:border-slate-700 dark:text-slate-200"
                   >
                     <option value="left">Left Header</option>
                     <option value="center">Center Header</option>
@@ -479,7 +479,7 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
                     type="button"
                     onClick={addCustomField}
                     disabled={!newCustomLabel.trim() && !newCustomVal.trim()}
-                    className="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs disabled:opacity-40 transition"
+                    className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs disabled:opacity-40 transition dark:bg-sky-500 dark:hover:bg-sky-400 dark:text-slate-950"
                   >
                     Add
                   </button>
@@ -491,36 +491,36 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
           {/* List of custom fields */}
           <div className="space-y-2">
             {layout.header.customFields.length === 0 ? (
-              <div className="text-center py-6 text-slate-500 text-xs border border-dashed border-slate-800 rounded-xl">
+              <div className="text-center py-6 text-foreground-muted text-xs border border-dashed border-border dark:border-slate-800 rounded-xl">
                 No custom header properties added yet. Add key-values above to customize your letterhead.
               </div>
             ) : (
               layout.header.customFields.map((cf) => (
                 <div
                   key={cf.id}
-                  className="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-slate-700/60 bg-slate-800/40 text-xs"
+                  className="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-border bg-surface text-xs dark:border-slate-700/60 dark:bg-slate-800/40"
                 >
                   <div className="flex items-center gap-2.5 flex-1 min-w-0">
                     <input
                       type="checkbox"
                       checked={cf.enabled}
                       onChange={() => toggleCustomField(cf.id)}
-                      className="rounded border-slate-600 text-sky-500 bg-slate-900 w-4 h-4"
+                      className="rounded border-border text-sky-600 bg-surface dark:border-slate-600 dark:text-sky-500 dark:bg-slate-900 w-4 h-4"
                     />
                     <div className="truncate">
-                      <span className="font-bold text-slate-200">{cf.label}:</span>{" "}
-                      <span className="text-slate-400">{cf.value}</span>
+                      <span className="font-bold text-foreground">{cf.label}:</span>{" "}
+                      <span className="text-foreground-muted">{cf.value}</span>
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-slate-700/60 text-slate-300 uppercase">
+                    <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-canvas-subtle text-foreground dark:bg-slate-700/60 dark:text-slate-300 uppercase">
                       {cf.group}
                     </span>
                     <button
                       type="button"
                       onClick={() => removeCustomField(cf.id)}
-                      className="p-1 rounded text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition"
+                      className="p-1 rounded text-foreground-muted hover:text-rose-600 hover:bg-rose-500/10 dark:text-slate-400 dark:hover:text-rose-400 transition"
                       title="Remove field"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -536,74 +536,74 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
       {/* TAB 3: Results Table & Body Options */}
       {activeTab === "table" && (
         <div className="space-y-4">
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-foreground-muted">
             Configure the 5-column clinical results grid, analytical methodology column, and department category banners.
           </p>
 
           <div className="space-y-3">
-            <label className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-700/60 bg-slate-800/40 hover:bg-slate-800/70 cursor-pointer transition">
+            <label className="flex items-start gap-3 p-3.5 rounded-xl border border-border bg-surface hover:bg-canvas-subtle/60 dark:border-slate-700/60 dark:bg-slate-800/40 dark:hover:bg-slate-800/70 cursor-pointer transition">
               <input
                 type="checkbox"
                 checked={layout.table.showMethodColumn}
                 onChange={(e) => patchTable({ showMethodColumn: e.target.checked })}
-                className="mt-0.5 rounded border-slate-600 text-sky-500 bg-slate-900 w-4 h-4"
+                className="mt-0.5 rounded border-border text-sky-600 bg-surface dark:border-slate-600 dark:text-sky-500 dark:bg-slate-900 w-4 h-4"
               />
               <div className="space-y-0.5">
-                <span className="font-bold text-xs text-slate-200 block">
+                <span className="font-bold text-xs text-foreground block">
                   Show Analytical Method column in test results (showMethodColumn)
                 </span>
-                <span className="text-[11px] text-slate-400 block">
+                <span className="text-[11px] text-foreground-muted block">
                   Renders the 5th column: Analytical Method (e.g. GOD-POD, ISE Direct, Enzymatic Jaffe, Flow Cytometry) as seen in Kathmandu Multi-Dept reports.
                 </span>
               </div>
             </label>
 
-            <label className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-700/60 bg-slate-800/40 hover:bg-slate-800/70 cursor-pointer transition">
+            <label className="flex items-start gap-3 p-3.5 rounded-xl border border-border bg-surface hover:bg-canvas-subtle/60 dark:border-slate-700/60 dark:bg-slate-800/40 dark:hover:bg-slate-800/70 cursor-pointer transition">
               <input
                 type="checkbox"
                 checked={layout.table.showDepartmentHeaders}
                 onChange={(e) => patchTable({ showDepartmentHeaders: e.target.checked })}
-                className="mt-0.5 rounded border-slate-600 text-sky-500 bg-slate-900 w-4 h-4"
+                className="mt-0.5 rounded border-border text-sky-600 bg-surface dark:border-slate-600 dark:text-sky-500 dark:bg-slate-900 w-4 h-4"
               />
               <div className="space-y-0.5">
-                <span className="font-bold text-xs text-slate-200 block">
+                <span className="font-bold text-xs text-foreground block">
                   Show Department Category Header Banners (showDepartmentHeaders)
                 </span>
-                <span className="text-[11px] text-slate-400 block">
+                <span className="text-[11px] text-foreground-muted block">
                   Groups and banners test results prominently under department headings (e.g. BIOCHEMISTRY, HAEMATOLOGY, CLINICAL PATHOLOGY).
                 </span>
               </div>
             </label>
 
-            <label className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-700/60 bg-slate-800/40 hover:bg-slate-800/70 cursor-pointer transition">
+            <label className="flex items-start gap-3 p-3.5 rounded-xl border border-border bg-surface hover:bg-canvas-subtle/60 dark:border-slate-700/60 dark:bg-slate-800/40 dark:hover:bg-slate-800/70 cursor-pointer transition">
               <input
                 type="checkbox"
                 checked={layout.table.showTestInterpretation !== false}
                 onChange={(e) => patchTable({ showTestInterpretation: e.target.checked })}
-                className="mt-0.5 rounded border-slate-600 text-sky-500 bg-slate-900 w-4 h-4"
+                className="mt-0.5 rounded border-border text-sky-600 bg-surface dark:border-slate-600 dark:text-sky-500 dark:bg-slate-900 w-4 h-4"
               />
               <div className="space-y-0.5">
-                <span className="font-bold text-xs text-slate-200 block">
+                <span className="font-bold text-xs text-foreground block">
                   Print test interpretation after each panel
                 </span>
-                <span className="text-[11px] text-slate-400 block">
+                <span className="text-[11px] text-foreground-muted block">
                   Uses the interpretation saved on the test in Catalog / Test Studio, matching CBC, LFT, KFT and serology reports.
                 </span>
               </div>
             </label>
 
-            <label className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-700/60 bg-slate-800/40 hover:bg-slate-800/70 cursor-pointer transition">
+            <label className="flex items-start gap-3 p-3.5 rounded-xl border border-border bg-surface hover:bg-canvas-subtle/60 dark:border-slate-700/60 dark:bg-slate-800/40 dark:hover:bg-slate-800/70 cursor-pointer transition">
               <input
                 type="checkbox"
                 checked={layout.table.highlightAbnormal}
                 onChange={(e) => patchTable({ highlightAbnormal: e.target.checked })}
-                className="mt-0.5 rounded border-slate-600 text-sky-500 bg-slate-900 w-4 h-4"
+                className="mt-0.5 rounded border-border text-sky-600 bg-surface dark:border-slate-600 dark:text-sky-500 dark:bg-slate-900 w-4 h-4"
               />
               <div className="space-y-0.5">
-                <span className="font-bold text-xs text-slate-200 block">
+                <span className="font-bold text-xs text-foreground block">
                   Highlight Abnormal Results (H / L Flags)
                 </span>
-                <span className="text-[11px] text-slate-400 block">
+                <span className="text-[11px] text-foreground-muted block">
                   Bolds abnormal parameters and highlights High / Low indicator badges in red (#b91c1c).
                 </span>
               </div>
@@ -615,10 +615,10 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
       {/* TAB 4: Patient Demographics Box */}
       {activeTab === "patient" && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between p-3 rounded-xl border border-slate-700/60 bg-slate-800/40">
+          <div className="flex items-center justify-between p-3 rounded-xl border border-border bg-surface dark:border-slate-700/60 dark:bg-slate-800/40">
             <div>
-              <span className="font-bold text-xs text-slate-200 block">Demographic Grid Layout</span>
-              <span className="text-[11px] text-slate-400">Choose 2 or 3 responsive columns for patient info.</span>
+              <span className="font-bold text-xs text-foreground block">Demographic Grid Layout</span>
+              <span className="text-[11px] text-foreground-muted">Choose 2 or 3 responsive columns for patient info.</span>
             </div>
             <select
               value={layout.patient.columns}
@@ -628,7 +628,7 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
                   patient: { ...layout.patient, columns: Number(e.target.value) === 2 ? 2 : 3 }
                 })
               }
-              className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200"
+              className="bg-surface border border-border rounded-lg px-3 py-1.5 text-xs text-foreground dark:bg-slate-900 dark:border-slate-700 dark:text-slate-200"
             >
               <option value={3}>3 Columns (Standard)</option>
               <option value={2}>2 Columns (Wide Split)</option>
@@ -666,7 +666,7 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
       {/* TAB 5: Signatures & Footer */}
       {activeTab === "footer" && (
         <div className="space-y-3">
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-foreground-muted">
             Configure multi-signatory blocks, digital signature placement, QR verification code, and bottom disclaimer chrome.
           </p>
           <div className="space-y-1.5">
@@ -696,8 +696,8 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
               ))}
           </div>
 
-          <div className="pt-3 border-t border-slate-700/60">
-            <h5 className="text-xs font-bold text-slate-300 mb-2">Optional AI Section</h5>
+          <div className="pt-3 border-t border-border dark:border-slate-700/60">
+            <h5 className="text-xs font-bold text-foreground mb-2">Optional AI Section</h5>
             {(layout.sections?.fields ?? [])
               .slice()
               .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
@@ -725,7 +725,7 @@ export const ReportLayoutEditor = ({ value, onChange }: Props): JSX.Element => {
       <div className="flex justify-end pt-2">
         <button
           type="button"
-          className="text-xs text-slate-400 hover:text-slate-200 underline"
+          className="text-xs text-foreground-muted hover:text-foreground underline"
           onClick={() => onChange(defaultReportLayout())}
         >
           Reset report layout to system defaults
