@@ -2,11 +2,17 @@ import { FormEvent, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import axios from "axios";
 import { motion, useReducedMotion } from "framer-motion";
+import { Eye, EyeOff } from "lucide-react";
 import { useAuth } from "../modules/auth/auth.context";
 import { useTenant } from "../modules/tenant/tenant.context";
-import { fetchLoginTenantsWithRetry } from "../modules/tenant/loginTenants";
+import {
+  fetchLoginTenantsWithRetry,
+  getRememberedLoginTenant,
+  pickLoginTenant,
+  rememberLoginTenant
+} from "../modules/tenant/loginTenants";
 import { env } from "../utils/env";
-import { PublicTenantBranding, resolveSubdomain } from "../modules/tenant/tenant.types";
+import { PublicTenantBranding, resolvePortalLogoUrl, resolveSubdomain } from "../modules/tenant/tenant.types";
 import { ThemeModeSelect } from "../components/ThemeToggle";
 import { ButtonSpinner } from "../components/ButtonSpinner";
 import { resolveHomePath } from "../modules/auth/homePath";
@@ -35,6 +41,7 @@ export const LoginPage = (): JSX.Element => {
   const [labBrand, setLabBrand] = useState<PublicTenantBranding["branding"] | null>(null);
   const [email, setEmail] = useState<string>("");
   const [password, setPassword] = useState<string>("");
+  const [showPassword, setShowPassword] = useState<boolean>(false);
   const [error, setError] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -65,7 +72,7 @@ export const LoginPage = (): JSX.Element => {
       .then(({ data }) => {
         if (cancelled) return;
         setLabTitle(data.brandingName || data.name);
-        setLogoUrl(data.branding.logoUrl ?? null);
+        setLogoUrl(resolvePortalLogoUrl(data.branding));
         setLabBrand(data.branding);
       })
       .catch(() => undefined);
@@ -88,13 +95,10 @@ export const LoginPage = (): JSX.Element => {
         const options = await fetchLoginTenantsWithRetry();
         if (cancelled) return;
         setTenantOptions(options);
-        const savedTenant = tenantService.getTenantId();
-        const initialTenant = (savedTenant && options.some((o) => o.id === savedTenant))
-          ? savedTenant
-          : options.at(0)?.id;
-        if (!tenantId && initialTenant) {
-          setTenantIdInput(initialTenant);
-        }
+        // A lab already set from the site's subdomain wins over the remembered one.
+        setTenantIdInput(
+          (current) => current || pickLoginTenant(options, [getRememberedLoginTenant(), tenantService.getTenantId()])
+        );
       } catch (err) {
         if (cancelled) return;
         setTenantOptions([]);
@@ -122,10 +126,9 @@ export const LoginPage = (): JSX.Element => {
     void fetchLoginTenantsWithRetry(3, 1000)
       .then((options) => {
         setTenantOptions(options);
-        const firstTenant = options.at(0);
-        if (!tenantId && firstTenant) {
-          setTenantIdInput(firstTenant.id);
-        }
+        setTenantIdInput(
+          (current) => current || pickLoginTenant(options, [getRememberedLoginTenant(), tenantService.getTenantId()])
+        );
       })
       .catch((err) => {
         setTenantOptions([]);
@@ -161,6 +164,7 @@ export const LoginPage = (): JSX.Element => {
         navigate("/superadmin", { replace: true });
         return;
       }
+      rememberLoginTenant(session.tenantId || tenantId);
       navigate(resolveHomePath(session), { replace: true });
     } catch (err) {
       if (axios.isAxiosError(err)) {
@@ -288,7 +292,10 @@ export const LoginPage = (): JSX.Element => {
               id="tenantId"
               className="login-field"
               value={tenantId}
-              onChange={(event) => setTenantIdInput(event.target.value)}
+              onChange={(event) => {
+                setTenantIdInput(event.target.value);
+                rememberLoginTenant(event.target.value);
+              }}
               required
               disabled={formLocked}
             >
@@ -323,17 +330,29 @@ export const LoginPage = (): JSX.Element => {
 
           <motion.div className="login-field-group" {...fadeUp(0.42)}>
             <label htmlFor="password">Password</label>
-            <input
-              id="password"
-              className="login-field"
-              type="password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              placeholder="Enter your password"
-              required
-              autoComplete="current-password"
-              disabled={formLocked}
-            />
+            <div className="password-field">
+              <input
+                id="password"
+                className="login-field pr-10"
+                type={showPassword ? "text" : "password"}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                placeholder="Enter your password"
+                required
+                autoComplete="current-password"
+                disabled={formLocked}
+              />
+              <button
+                type="button"
+                className="password-toggle"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                title={showPassword ? "Hide password" : "Show password"}
+                disabled={formLocked}
+              >
+                {showPassword ? <EyeOff size={16} aria-hidden /> : <Eye size={16} aria-hidden />}
+              </button>
+            </div>
           </motion.div>
 
           <motion.div {...fadeUp(0.5)}>
@@ -342,7 +361,10 @@ export const LoginPage = (): JSX.Element => {
             </button>
           </motion.div>
           <p className="login-card__hint">
-            On a phone? <a href={import.meta.env.VITE_MOBILE_URL || "http://127.0.0.1:5174"}>Open the mobile app</a>
+            On a phone?{" "}
+            <a href={import.meta.env.VITE_MOBILE_URL || `${(env.apiUrl || "http://127.0.0.1:5000").replace(/\/$/, "")}/mobile-app/`}>
+              Open the mobile app
+            </a>
           </p>
         </motion.form>
       </section>

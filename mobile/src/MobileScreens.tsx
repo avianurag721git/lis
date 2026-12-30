@@ -10,6 +10,7 @@ import { httpClient } from "@lis/services/http";
 import { connectRealtime, requestedRealtimeTenant } from "@lis/services/realtime";
 import { useTenant } from "@lis/modules/tenant/tenant.context";
 import { BarcodeCameraButton } from "@lis/features/samples/BarcodeCameraButton";
+import { deskOrigin } from "@lis/utils/nativeApp";
 
 const apiError = (err: unknown, fallback: string): string =>
   (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? fallback;
@@ -125,13 +126,14 @@ export const MobileCollectScreen = (): JSX.Element => {
   });
 
   const collect = useMutation({
-    mutationFn: (input: { sampleId: string; homeVisit: boolean }) => {
-      if (input.homeVisit && phoneTail.trim().length !== 4) {
+    mutationFn: (input: { sampleId: string; homeVisit: boolean; patientPhone?: string | null }) => {
+      const needsTail = input.homeVisit && Boolean((input.patientPhone ?? "").replace(/\D/g, ""));
+      if (needsTail && phoneTail.trim().length !== 4) {
         return Promise.reject({ response: { data: { message: "Enter the last 4 digits of the patient mobile." } } });
       }
       return samplesApi.collect({
         sampleId: input.sampleId,
-        ...(input.homeVisit ? { phoneTail: phoneTail.trim() } : {})
+        ...(needsTail ? { phoneTail: phoneTail.trim() } : {})
       });
     },
     onSuccess: async () => {
@@ -274,7 +276,7 @@ export const MobileCollectScreen = (): JSX.Element => {
                     <button
                       type="button"
                       className="mbtn"
-                      onClick={() => collect.mutate({ sampleId: sample.id, homeVisit: true })}
+                      onClick={() => collect.mutate({ sampleId: sample.id, homeVisit: true, patientPhone: row.patientPhone })}
                     >
                       Collect
                     </button>
@@ -710,7 +712,7 @@ export const MobileReportsScreen = (): JSX.Element => {
               <span className="mchip">{report.hasPdf ? "PDF ready" : "Pending"}</span>
             )}
             {report.collectionType === "HOME_COLLECTION" ? (
-              <a className="mbtn ghost" href={`/track-phleb/${report.orderId}`} style={{ textDecoration: "none" }}>
+              <a className="mbtn ghost" href={`${deskOrigin()}/track-phleb/${report.orderId}`} style={{ textDecoration: "none" }}>
                 Track collector
               </a>
             ) : null}

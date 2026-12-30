@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import axios from "axios";
-import { ClipboardCheck, MapPin, PackageCheck, Syringe, FileText, Truck } from "lucide-react";
+import { ClipboardCheck, Eye, EyeOff, MapPin, PackageCheck, Syringe, FileText, Truck } from "lucide-react";
 import { useAuth } from "@lis/modules/auth/auth.context";
 import { useTenant } from "@lis/modules/tenant/tenant.context";
 import { fetchLoginTenantsWithRetry, LoginTenantOption } from "@lis/modules/tenant/loginTenants";
@@ -10,7 +10,7 @@ import { formatRoleLabel } from "@lis/utils/roleLabels";
 import { tokenService } from "@lis/modules/auth/token.service";
 import { tenantService } from "@lis/modules/tenant/tenant.service";
 import { env } from "@lis/utils/env";
-import { getStoredApiUrl, isNativeApp, setStoredApiUrl } from "@lis/utils/nativeApp";
+import { deskOrigin, getStoredApiUrl, isNativeApp, setStoredApiUrl } from "@lis/utils/nativeApp";
 import { applyLiveUpdate, getCurrentMobileVersion } from "./liveUpdate";
 import {
   MobileApproveScreen,
@@ -51,6 +51,7 @@ export const MobileLogin = (): JSX.Element => {
   const [tenantId, setTenant] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [loadingOrgs, setLoadingOrgs] = useState(false);
@@ -74,7 +75,7 @@ export const MobileLogin = (): JSX.Element => {
     setError("");
     try {
       const base = targetUrl || env.apiUrl;
-      const { data } = await axios.get<{ tenants: LoginTenantOption[] }>(`${base}/tenants/login-options`, {
+      const { data } = await axios.get<{ tenants: LoginTenantOption[] }>(`${base.replace(/\/$/, "")}/tenants`, {
         timeout: 6000
       });
       const labs = (data.tenants ?? []).filter((t) => t.id !== "platform");
@@ -189,14 +190,25 @@ export const MobileLogin = (): JSX.Element => {
         </label>
         <label>
           Password
-          <input
-            className="mfield"
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            autoComplete="current-password"
-          />
+          <div className="mpass-wrap">
+            <input
+              className="mfield"
+              type={showPassword ? "text" : "password"}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              autoComplete="current-password"
+            />
+            <button
+              type="button"
+              className="mpass-toggle"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              title={showPassword ? "Hide password" : "Show password"}
+            >
+              {showPassword ? <EyeOff size={16} aria-hidden /> : <Eye size={16} aria-hidden />}
+            </button>
+          </div>
         </label>
         {error ? <p className="mnote err">{error}</p> : null}
         {error ? (
@@ -209,7 +221,7 @@ export const MobileLogin = (): JSX.Element => {
         </button>
       </form>
       <div className="mlogin-footer">
-        <a className="mlink" href={import.meta.env.VITE_DESK_URL || `${(apiUrl || env.apiUrl || "http://127.0.0.1:5000").replace(/:5000$/, ":5173")}/login`}>
+        <a className="mlink" href={`${deskOrigin()}/login`}>
           Use the full desk instead
         </a>
         <span className="mver">Build: {getCurrentMobileVersion()}</span>
@@ -250,7 +262,7 @@ const MobileShell = (): JSX.Element => {
           </p>
         </div>
         <div style={{ display: "flex", gap: 12 }}>
-          <a href={import.meta.env.VITE_DESK_URL || "http://127.0.0.1:5173"}>Desk</a>
+          <a href={deskOrigin()}>Desk</a>
           <button
             type="button"
             className="linkish"

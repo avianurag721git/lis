@@ -32,7 +32,8 @@ const apiProxyPaths = [
   "pathologist",
   "reports",
   "logistics",
-  "analytics"
+  "analytics",
+  "mobile"
 ];
 
 const bypassSpaNavigation = (req: IncomingMessage): string | undefined => {
